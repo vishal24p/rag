@@ -1,5 +1,9 @@
 """Direct answers using the existing generator model and its cached client."""
+import logging
+
 from src.config import settings
+
+log = logging.getLogger(__name__)
 
 DIRECT_SYSTEM_PROMPT = (
     "You are a helpful assistant. Answer the user's request directly and concisely. "
@@ -25,6 +29,7 @@ class DirectGenerator:
         try:
             return str(self.llm.chat(messages))
         except Exception:
+            log.warning("direct llm chat failed, fallback complete()", exc_info=True)
             return str(self.llm.complete(
                 f"{DIRECT_SYSTEM_PROMPT}\n\n{query}",
                 temperature=settings.gen_temperature,

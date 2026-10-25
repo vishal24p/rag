@@ -44,6 +44,9 @@ class Settings:
     gen_model: str = os.getenv("GEN_MODEL", "minimax-m3:cloud")
 
     jev_api_key: str = os.getenv("JEV_API_KEY", "")
+    jev_provider: str = os.getenv("JEV_PROVIDER", "1")
+    getjevai_api_key: str = os.getenv("GETJEVAI_API_KEY", "")
+    getjevai_api_url: str = os.getenv("GETJEVAI_API_URL", "https://api.getjevai.com/v1/decisions")
     jev_api_url: str = os.getenv("JEV_API_URL", "https://opencode.ai/zen/v1/systemone")
     jev_model: str = os.getenv("JEV_MODEL", "jev-1.13")
     jev_timeout_seconds: float = float(os.getenv("JEV_TIMEOUT_SECONDS", "10"))
@@ -73,10 +76,20 @@ class Settings:
     judge_temperature: float = float(os.getenv("JUDGE_TEMPERATURE", "0.0"))
 
     def __post_init__(self) -> None:
+        if self.jev_provider not in ("1", "2"):
+            raise ValueError("JEV_PROVIDER must be 1 (OpenCode) or 2 (Get Jev AI)")
         if not math.isfinite(self.jev_timeout_seconds) or self.jev_timeout_seconds <= 0:
             raise ValueError("JEV_TIMEOUT_SECONDS must be finite and positive")
         if not math.isfinite(self.jev_block_threshold) or not 0 <= self.jev_block_threshold <= 1:
             raise ValueError("JEV_BLOCK_THRESHOLD must be finite and between 0 and 1")
+
+    @property
+    def jev_api(self) -> dict:
+        if self.jev_provider == "2":
+            return dict(name="Get Jev AI", api_key=self.getjevai_api_key,
+                        api_url=self.getjevai_api_url, model=None, max_questions=20)
+        return dict(name="OpenCode", api_key=self.jev_api_key,
+                    api_url=self.jev_api_url, model=self.jev_model, max_questions=32)
 
     @property
     def db_url(self) -> str:

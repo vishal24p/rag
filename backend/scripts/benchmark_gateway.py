@@ -61,8 +61,8 @@ def main() -> int:
         queries = [line.strip() for line in args.queries.read_text(encoding="utf-8").splitlines() if line.strip()]
     if not queries:
         parser.error("queries file must contain at least one query")
-    if not settings.jev_api_key:
-        parser.error("set JEV_API_KEY in backend/.env before benchmarking")
+    if not settings.jev_api["api_key"].strip():
+        parser.error("set the selected Jev provider API key in backend/.env before benchmarking")
 
     # Reuse loaded components between rounds, as the API does.
     @cache
@@ -101,7 +101,8 @@ def main() -> int:
                     "error": result.error,
                     "jev_decision_ms": result.jev_decision_ms,
                     "total_request_ms": result.total_request_ms,
-                    "jev_model": settings.jev_model,
+                    "jev_model": settings.jev_api["model"] or "typesafe/jev-1.13",
+                    "jev_provider": settings.jev_api["name"],
                     "block_threshold": settings.jev_block_threshold,
                     "gen_model": settings.gen_model,
                 }

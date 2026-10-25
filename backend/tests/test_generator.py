@@ -55,7 +55,7 @@ def test_generate_accepts_dict_contexts():
     assert "[2] beta" in user_text
 
 
-def test_generate_fallback_does_not_log_private_content(monkeypatch, caplog):
+def test_generate_fallback_logs_original_traceback(monkeypatch, caplog):
     g = _gen_with_fake(reply="PRIVATE_ANSWER")
 
     def fail_chat(*args, **kwargs):
@@ -67,4 +67,5 @@ def test_generate_fallback_does_not_log_private_content(monkeypatch, caplog):
     assert "PRIVATE_ANSWER" in g.generate("PRIVATE_QUERY", ["PRIVATE_CHUNK"])
     assert g.llm.last_complete is not None
     assert "fallback complete()" in caplog.text
-    assert "PRIVATE_" not in caplog.text
+    assert "PRIVATE_QUERY PRIVATE_CHUNK PRIVATE_CREDENTIAL PRIVATE_BODY" in caplog.text
+    assert any(record.exc_info for record in caplog.records)

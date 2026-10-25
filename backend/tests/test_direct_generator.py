@@ -15,7 +15,7 @@ def test_direct_reuses_client_and_own_prompt(monkeypatch):
     assert "passages" not in DIRECT_SYSTEM_PROMPT.lower()
 
 
-def test_direct_complete_fallback(monkeypatch):
+def test_direct_complete_fallback(monkeypatch, caplog):
     calls = []
     def fail(messages):
         raise RuntimeError("unsupported chat")
@@ -23,3 +23,5 @@ def test_direct_complete_fallback(monkeypatch):
     monkeypatch.setattr("src.generation.direct.build_llm", lambda: client)
     assert DirectGenerator().generate("hello") == "fallback"
     assert "hello" in calls[0][0]
+    assert "unsupported chat" in caplog.text
+    assert any(record.exc_info for record in caplog.records)

@@ -62,16 +62,20 @@ def test_gateway_failure_is_safe_and_timed(caplog):
     assert result.status == "error" and not result.blocked
     assert result.error == "gateway-error"
     assert result.jev_decision_ms >= 0
-    assert "SECRET" not in caplog.text
+    assert "SECRET raw query" in caplog.text
+    assert result.request_id in caplog.text
+    assert "stage=gateway" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
 
 
-def test_untrusted_gateway_error_message_is_not_logged(caplog):
+def test_untrusted_gateway_error_is_logged_but_result_stays_safe(caplog):
     from src.gateway import GatewayError
     def fail(query):
         raise GatewayError("SECRET")
     result = QueryService(gateway=SimpleNamespace(decide=fail)).run("private")
     assert result.error == "gateway-error"
-    assert "SECRET" not in caplog.text
+    assert "SECRET" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
 
 
 def test_request_metrics_are_logged_without_raw_query(caplog):
@@ -105,3 +109,26 @@ def test_downstream_error_has_safe_answer():
     assert result.status == "error"
     assert result.error == "generation-error"
     assert result.answer and "SECRET" not in result.answer
+
+
+@pytest.mark.parametrize("stage", ["retrieval", "generation"])
+def test_downstream_failure_logs_original_exception_and_request_id(caplog, stage):
+    failure = RuntimeError("embedding connection failed" if stage == "retrieval" else "generator connection failed")
+    def fail(*args):
+        raise failure
+    retriever = SimpleNamespace(retrieve=fail if stage == "retrieval" else lambda query: ([], []))
+    generator = SimpleNamespace(generate=fail)
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+
+    result = QueryService(
+        gateway=gateway, retriever_factory=lambda: retriever,
+        generator_factory=lambda: generator, rewriter=lambda query: query,
+    ).run("q")
+
+    assert result.status == "error"
+    assert result.error == f"{stage}-error"
+    assert str(failure) not in result.answer
+    assert str(failure) in caplog.text
+    assert result.request_id in caplog.text
+    assert f"stage={stage}" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)

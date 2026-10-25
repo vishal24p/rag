@@ -139,7 +139,7 @@ def test_rewrite_returns_original_on_whitespace_response(monkeypatch):
     ("", "empty-response"),
     (RuntimeError("PRIVATE_QUERY PRIVATE_CHUNK PRIVATE_CREDENTIAL PRIVATE_BODY"), "llm-error"),
 ])
-def test_rewrite_logs_only_safe_status_and_timing(monkeypatch, caplog, response, status):
+def test_rewrite_logs_status_timing_and_original_exception(monkeypatch, caplog, response, status):
     qr = _reload_module(monkeypatch, enabled=True)
     caplog.set_level(logging.DEBUG, logger=qr.__name__)
 
@@ -147,6 +147,10 @@ def test_rewrite_logs_only_safe_status_and_timing(monkeypatch, caplog, response,
 
     assert out == (response if isinstance(response, str) and response else "PRIVATE_QUERY")
     assert caplog.records
-    assert "PRIVATE_" not in caplog.text
+    if isinstance(response, Exception):
+        assert str(response) in caplog.text
+        assert any(record.exc_info for record in caplog.records)
+    else:
+        assert "PRIVATE_" not in caplog.text
     assert f"status={status}" in caplog.text
     assert "ms" in caplog.text

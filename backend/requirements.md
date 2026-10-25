@@ -31,7 +31,7 @@ written; loosen them if your env already has working newer releases.
 
 - `ollama` -- the official Ollama Python SDK, used by the existing
   LlamaIndex Ollama generation, rewriting and embedding integrations.
-- `httpx` -- the Jev gateway and reranker call the OpenCode Zen System One endpoint.
+- `httpx` -- the Jev gateway and reranker call the selected OpenCode Zen or Get Jev AI endpoint.
   Configure `JEV_API_KEY`, `JEV_API_URL`, `JEV_MODEL`, `JEV_TIMEOUT_SECONDS`,
   `JEV_BLOCK_THRESHOLD` and `JEV_KB_DESCRIPTION` in `.env`.
 - `llama-index-core` -- Document / PromptTemplate / ChatMessage /
@@ -61,8 +61,8 @@ written; loosen them if your env already has working newer releases.
 - `JEV_RERANK_PROMPT_PATH` selects the editable Markdown instructions file
   (default `prompts/jev_reranker.md`, relative to `backend/` unless absolute).
   The rewritten query is shared state; each question includes the prompt and
-  its retrieved candidate chunk text, which is sent to OpenCode Zen for reranking.
-  One request supports at most 32 candidates. Noul probabilities replace scores;
+  its retrieved candidate chunk text, which is sent to the selected Jev provider for reranking.
+  One request supports at most 32 candidates for OpenCode or 20 for Get Jev AI. Noul probabilities replace scores;
   descending score order and `RERANK_TOP_N` select the final context.
 
 ### 4. RAGAS evaluation stack
@@ -155,3 +155,5 @@ likely culprits, in order:
 2. `ollama>=0.6` + `thinking=` kwarg pass-through handled in
    `src/llm/factory.py:build_llm()`.
 3. `pytest-asyncio` not needed -- tests are synchronous.
+
+Set `JEV_PROVIDER=1` (default) for OpenCode or `2` for Get Jev AI. Option2 uses `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` for both routing and reranking, with no fallback. No local Laya package or model is required.

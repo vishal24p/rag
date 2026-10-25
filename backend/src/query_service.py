@@ -94,6 +94,7 @@ class QueryService:
                 stage = "generation"
                 result.answer = self.direct_generator_factory().generate(query)
         except Exception as exc:
+            log.exception("request failed request_id=%s stage=%s", result.request_id, stage)
             result.status = "error"
             result.error = (
                 str(exc)

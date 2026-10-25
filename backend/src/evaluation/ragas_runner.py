@@ -61,6 +61,7 @@ class _AnswerRelevancyCapture(BaseCallbackHandler):
                     self.noncommittal.append(flag)
         except Exception:
             # Observability must never affect scoring.
+            log.exception("RAGAS answer relevancy capture failed")
             return
 
 
@@ -178,6 +179,7 @@ def _answer_relevancy_trace(
             0.0 if trace["noncommittal_penalty_applied"] else trace["cosine_average"]
         )
     except Exception as exc:
+        log.exception("RAGAS answer relevancy embeddings failed")
         trace["error"] = f"{type(exc).__name__}: {exc}"
         trace["cosine_average"] = None
         trace["final_score"] = None
@@ -236,6 +238,7 @@ def score_with_ragas(
             show_progress=False,
         )
     except Exception as exc:
+        log.exception("RAGAS evaluation failed")
         logs.append(f"evaluation failed: {type(exc).__name__}")
         result = None
 
@@ -305,7 +308,8 @@ def score_with_ragas(
                 "generator": settings.gen_model,
                 "judge_llm": settings.judge_model,
                 "evaluation_embeddings": settings.embed_model,
-                "reranker": settings.jev_model,
+                "reranker": settings.jev_api["model"] or "typesafe/jev-1.13",
+                "jev_provider": settings.jev_api["name"],
             },
             "logs": logs,
         },

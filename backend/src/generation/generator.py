@@ -47,7 +47,7 @@ class Generator:
                      len(text.split()), (time.perf_counter() - t) * 1000.0)
             return text
         except Exception:
-            log.warning("llm chat failed, fallback complete()")
+            log.warning("llm chat failed, fallback complete()", exc_info=True)
             t = time.perf_counter()
             full_prompt = f"{SYSTEM_PROMPT}\n\n{user_msg}"
             log.debug("complete prompt chars=%d", len(full_prompt))

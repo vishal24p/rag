@@ -14,6 +14,7 @@ def _hit(chunk_id: int, content: str, score: float = 0.01) -> dict:
 
 def _reranker(monkeypatch, tmp_path, payload=None, handler=None, *, api_key="test-key"):
     import src.retrieval.reranker as module
+    import src.gateway as gateway
     from src.retrieval.reranker import JevReranker
 
     prompt_path = tmp_path / "prompt.md"
@@ -23,6 +24,7 @@ def _reranker(monkeypatch, tmp_path, payload=None, handler=None, *, api_key="tes
         "settings",
         replace(
             module.settings,
+            jev_provider="1",
             jev_api_key=api_key,
             jev_api_url="https://example.test/systemone",
             jev_model="jev-test",
@@ -30,6 +32,7 @@ def _reranker(monkeypatch, tmp_path, payload=None, handler=None, *, api_key="tes
             jev_rerank_prompt_path=str(prompt_path),
         ),
     )
+    monkeypatch.setattr(gateway, "settings", module.settings)
     calls = []
 
     def respond(request):
@@ -293,3 +296,33 @@ def test_reranked_retriever_uses_configured_retrieval_and_rerank_limits(monkeypa
     pool, out = module.RerankedRetriever("unused", hybrid=Hybrid(), reranker=Reranker()).retrieve("q")
     assert len(pool) == 6
     assert out == pool[:2]
+
+
+def test_getjevai_reranks_twenty_in_one_request(monkeypatch, tmp_path):
+    import src.gateway as gateway
+    import src.retrieval.reranker as module
+    payload = {"answers": {f"chunk_{i}": {"type": "noul", "noul": i / 20} for i in range(20)}}
+    reranker, calls = _reranker(monkeypatch, tmp_path, payload)
+    configured = replace(module.settings, jev_provider="2", getjevai_api_key="jev-key", getjevai_api_url="https://jev.test/decisions")
+    monkeypatch.setattr(module, "settings", configured)
+    monkeypatch.setattr(gateway, "settings", configured)
+    out = reranker.rerank("q", [_hit(i, f"chunk {i}") for i in range(20)], top_n=2)
+    assert len(calls) == 1
+    assert str(calls[0].url) == "https://jev.test/decisions"
+    body = json.loads(calls[0].content)
+    assert "model" not in body
+    assert len(body["questions"]) == 20
+    assert [item["chunk_id"] for item in out] == [19, 18]
+
+
+def test_getjevai_rejects_twenty_one_without_splitting(monkeypatch, tmp_path):
+    import src.gateway as gateway
+    import src.retrieval.reranker as module
+    from src.gateway import GatewayError
+    reranker, calls = _reranker(monkeypatch, tmp_path, {})
+    configured = replace(module.settings, jev_provider="2", getjevai_api_key="jev-key")
+    monkeypatch.setattr(module, "settings", configured)
+    monkeypatch.setattr(gateway, "settings", configured)
+    with pytest.raises(GatewayError, match="gateway-invalid-response"):
+        reranker.rerank("q", [_hit(i, "content") for i in range(21)])
+    assert calls == []

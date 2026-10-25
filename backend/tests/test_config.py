@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import os
 
+import pytest
+
 
 def test_settings_db_url(monkeypatch):
     monkeypatch.setenv("DB_HOST", "localhost")
@@ -74,3 +76,21 @@ def test_jev_settings_validate_numeric_ranges():
             Settings(jev_timeout_seconds=timeout)
     assert not hasattr(Settings(), "guard_model")
     assert not hasattr(Settings(), "guard_enabled")
+
+@pytest.mark.parametrize("selected,name,url,key,model,limit", [
+    ("1", "OpenCode", "https://open.test", "open-key", "jev-test", 32),
+    ("2", "Get Jev AI", "https://jev.test", "jev-key", None, 20),
+])
+def test_shared_provider_selection(selected, name, url, key, model, limit):
+    from src.config import Settings
+    configured = Settings(jev_provider=selected, jev_api_key="open-key", jev_api_url="https://open.test", jev_model="jev-test", getjevai_api_key="jev-key", getjevai_api_url="https://jev.test")
+    assert configured.jev_api == {"name": name, "api_url": url, "api_key": key, "model": model, "max_questions": limit}
+    assert not hasattr(configured, "laya_model_path")
+
+
+def test_provider_default_and_invalid_selector():
+    from src.config import Settings
+    import pytest
+    for selected in ("0", "3", "", "anything"):
+        with pytest.raises(ValueError):
+            Settings(jev_provider=selected)

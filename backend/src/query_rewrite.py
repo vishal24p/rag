@@ -97,6 +97,7 @@ class QueryRewriter:
             log.warning(
                 "query rewrite status=llm-error, using original (%.0f ms)",
                 (time.perf_counter() - t) * 1000.0,
+                exc_info=True,
             )
             return query
 

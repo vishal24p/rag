@@ -34,9 +34,9 @@ def main():
         f"[cfg] dense_top_k={settings.dense_top_k} "
         f"sparse_top_k={settings.sparse_top_k} "
         f"rrf_top_n={settings.rrf_top_n} "
-        f"rerank_model={settings.jev_model} "
+        f"rerank_model={(settings.jev_api['model'] or 'typesafe/jev-1.13')} "
         f"rerank_top_n={settings.rerank_top_n} "
-        f"jev_model={settings.jev_model} "
+        f"jev_model={(settings.jev_api['model'] or 'typesafe/jev-1.13')} "
         f"query_rewrite={'on' if settings.query_rewrite_enabled else 'off'} "
         f"query_rewrite_model={settings.query_rewrite_model}"
     )

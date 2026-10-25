@@ -1,6 +1,6 @@
 # RAG over Kubernetes Docs
 
-Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen. React chat calls a thin FastAPI adapter; Ollama generates grounded RAG answers and DIRECT answers. The gateway requires a Zen API key.
+Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; Ollama generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
 
 ## Stack
 
@@ -10,33 +10,33 @@ Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen. Re
 | Embeddings | `nomic-embed-text-v2-moe` via Ollama |
 | Semantic Chunker | LlamaIndex `SemanticSplitterNodeParser` |
 | Hybrid Fusion | RRF (Reciprocal Rank Fusion, k=60) |
-| Reranker | Jev Noul relevance scores through OpenCode Zen |
+| Reranker | Jev Noul relevance scores through OpenCode Zen or Get Jev AI |
 | Generator | `minimax-m3:cloud` via Ollama (served by Ollama locally; the `:cloud` tag is just the model name) |
-| Request Gateway | Jev through OpenCode Zen: `request_block` + `retrieval_route` in one request |
+| Request Gateway | Jev through OpenCode Zen or Get Jev AI: `request_block` + `retrieval_route` in one request |
 | Eval | RAGAS (faithfulness, answer relevancy, context precision) |
 | API | FastAPI |
 | UI | React + TypeScript + Vite |
 
 ## Architecture
 
-### V1 — Hybrid retrieval
+### V1 â€” Hybrid retrieval
 
-The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked, then answered. No safety gate yet — every query reaches retrieval and the LLM.
+The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked, then answered. No safety gate yet â€” every query reaches retrieval and the LLM.
 
 ![V1 architecture](https://github.com/vishal24p/learning/raw/main/rag/assets/version1-arch.webp)
 
-### Current — Jev gateway
+### Current â€” Jev gateway
 
 Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached Ollama client with its own prompt.
 
 ```text
-React → FastAPI → QueryService → Jev (request_block + retrieval_route)
-        ├─ blocked → safe refusal
-        ├─ RAG → rewrite → Dense + BM25 → RRF → Jev rerank → RAG generator
-        └─ DIRECT → same Ollama client + direct prompt
+React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retrieval_route)
+        â”œâ”€ blocked â†’ safe refusal
+        â”œâ”€ RAG â†’ rewrite â†’ Dense + BM25 â†’ RRF â†’ Jev rerank â†’ RAG generator
+        â””â”€ DIRECT â†’ same Ollama client + direct prompt
 ```
 
-Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, a separate reranking request sends the rewritten query as shared state and retrieved candidate chunk text in one Noul relevance question per chunk. These chunks leave the local backend for OpenCode Zen. The generator then receives the highest-scoring chunks.
+Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, a separate reranking request sends the rewritten query as shared state and retrieved candidate chunk text in one Noul relevance question per chunk. These chunks leave the local backend for the selected Jev provider. The generator then receives the highest-scoring chunks.
 
 ## Version log
 
@@ -48,8 +48,8 @@ Timeouts, invalid responses and provider failures stop the request with a servic
 
 Chunker: SemanticSplitterNodeParser, buffer 2, breakpoint percentile 95. Tight window plus strict threshold meant splits almost never fired on docs where paragraphs only loosely related. Whole pages stayed glued. Average chunk size: **2,813 chars**.
 
-Original V1 retrieval: dense `DENSE_TOP_K` + sparse `SPARSE_TOP_K` → RRF `RRF_TOP_N` →
-cross-encoder rerank → `RERANK_TOP_N` to the LLM. The composite retriever
+Original V1 retrieval: dense `DENSE_TOP_K` + sparse `SPARSE_TOP_K` â†’ RRF `RRF_TOP_N` â†’
+cross-encoder rerank â†’ `RERANK_TOP_N` to the LLM. The composite retriever
 returns both the RRF output and the final reranked context, so callers do not
 run hybrid retrieval twice.
 
@@ -82,7 +82,7 @@ Answer Relevancy  0.386        Answer Relevancy  0.661
 Context Precision 0.333        Context Precision 1.000
 ```
 
-Context precision 0.333 → 1.000. Every chunk in the context window is now relevant. Answer relevancy nearly doubles. Faithfulness drops from 1.000 → 0.889 because the model starts going beyond retrieved context when chunks are tight enough to answer from. Worth the trade-off; answers now answer the question.
+Context precision 0.333 â†’ 1.000. Every chunk in the context window is now relevant. Answer relevancy nearly doubles. Faithfulness drops from 1.000 â†’ 0.889 because the model starts going beyond retrieved context when chunks are tight enough to answer from. Worth the trade-off; answers now answer the question.
 
 ### V2 -- Historical safety gate
 
@@ -108,7 +108,7 @@ The current version replaces the local cross-encoder with Jev reranking. Hybrid 
 - **Corpus**: the Kubernetes docs mirror under `website-main/content/en/docs`.
   This directory is gitignored and regenerated from upstream; clone the
   `kubernetes/website` repo there before reindexing.
-- **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and `JEV_API_KEY` (and adjust
+- **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and the selected Jev provider API key (and adjust
   `DB_*` / model names as needed). `.env` is gitignored.
 
 ### Setup & launch
@@ -180,3 +180,12 @@ Query files contain one query per line. The runner reuses loaded components and 
 Each request logs its ID, block score/decision, route, failures, `jev_decision_ms` and `total_request_ms`. Total timing spans request service entry through answer/refusal/failure completion, including Jev and model initialization; it excludes HTTP queueing, serialization, browser/network time and UI rendering. Benchmark JSONL omits query text, answers and credentials.
 
 Compare equivalent RAG queries against a saved existing-pipeline baseline; report DIRECT separately because it intentionally skips retrieval. A live baseline could not be captured during implementation: local Ollama and ParadeDB were unavailable. No live performance improvement is claimed. Run benchmarks with the Zen key and backend services configured.
+
+
+### Shared provider selection and raw logs
+
+Set `JEV_PROVIDER=1` for OpenCode (default), using `JEV_API_KEY`, `JEV_API_URL` and `JEV_MODEL`. Set `JEV_PROVIDER=2` for Get Jev AI, using `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` (default `https://api.getjevai.com/v1/decisions`). Both routing and reranking use that selection; there are no automatic provider fallbacks or retries. Get Jev AI uses its own model and receives no model selector. `JEV_TIMEOUT_SECONDS` applies to both. Restart the backend after changes.
+
+Reranking sends all candidates as separate Noul questions in one request, then sorts scores and keeps `RERANK_TOP_N`. OpenCode supports at most 32 questions; Get Jev AI supports at most 20. Oversized batches fail without splitting into additional calls. Retrieved passages are sent to the selected cloud provider. Provider credits, quotas and availability still apply.
+
+Raw backend diagnostics appear live in the Uvicorn terminal and append to `backend/backend.log`, including startup/access/error logs, warnings, raw Jev response status/body/Retry-After, and original exception tracebacks. Existing entries survive restarts; the gitignored file grows until archived. Rewrite and chat-to-completion fallback errors remain visible. No separate logging script or cleaned view is used. Environment values ending in `_API_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are masked. Diagnostics may contain question, context or answer text; review before sharing.

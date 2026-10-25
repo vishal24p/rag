@@ -5,6 +5,8 @@ import logging
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 
 if importlib.util.find_spec("ragas") is None:
     ragas = __import__("types").ModuleType("ragas")
@@ -137,7 +139,7 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
             gen_model="generator",
             judge_model="judge",
             embed_model="embeddings",
-            jev_model="reranker",
+            jev_api={"name": "Get Jev AI", "model": None},
         ),
     )
 
@@ -159,7 +161,8 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
         "generator": "generator",
         "judge_llm": "judge",
         "evaluation_embeddings": "embeddings",
-        "reranker": "reranker",
+        "reranker": "typesafe/jev-1.13",
+        "jev_provider": "Get Jev AI",
     }
 
 
@@ -218,3 +221,29 @@ def test_evaluate_pipeline_logs_progress_without_private_content(monkeypatch, ca
     assert result["per_row"][0]["question"] == "PRIVATE_QUESTION"
     assert "id=7" in caplog.text
     assert "PRIVATE_" not in caplog.text
+
+
+def test_scoring_failure_logs_traceback_and_keeps_unavailable_scores(monkeypatch, caplog):
+    failure = RuntimeError("judge provider unavailable")
+    def fail(**kwargs):
+        raise failure
+    monkeypatch.setattr(ragas_runner, "evaluate", fail)
+
+    result = ragas_runner.score_with_ragas("question", [], "answer", object(), object())
+
+    assert all(value is None for value in result["mean"].values())
+    assert "judge provider unavailable" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+
+
+def test_answer_relevancy_trace_failure_logs_original_traceback(caplog):
+    failure = RuntimeError("embedding provider unavailable")
+    def fail(query):
+        raise failure
+    embeddings = SimpleNamespace(embed_query=fail)
+
+    trace = ragas_runner._answer_relevancy_trace("q", ["generated"], [0], embeddings)
+
+    assert trace["final_score"] is None
+    assert "embedding provider unavailable" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)

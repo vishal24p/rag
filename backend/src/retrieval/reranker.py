@@ -4,10 +4,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-import httpx
-
 from src.config import settings
-from src.gateway import GatewayError, _probability
+from src.gateway import GatewayError, OpenCodeJevProvider, _probability
 
 log = logging.getLogger(__name__)
 
@@ -19,10 +17,6 @@ class JevReranker:
     def rerank(self, query: str, candidates: list[dict], top_n: int | None = None) -> list[dict]:
         if not candidates:
             return []
-        if len(candidates) > 32:
-            raise GatewayError("gateway-invalid-response")
-        if not settings.jev_api_key.strip():
-            raise GatewayError("gateway-missing-key")
 
         try:
             prompt_path = Path(settings.jev_rerank_prompt_path)
@@ -32,6 +26,7 @@ class JevReranker:
             if not prompt:
                 raise ValueError
         except (OSError, ValueError):
+            log.exception("Jev reranker prompt loading failed")
             raise GatewayError("gateway-invalid-response") from None
 
         questions = {
@@ -45,23 +40,9 @@ class JevReranker:
             }
             for i, candidate in enumerate(candidates)
         }
-        try:
-            with httpx.Client(
-                timeout=settings.jev_timeout_seconds, transport=self.transport, follow_redirects=False,
-            ) as client:
-                response = client.post(
-                    settings.jev_api_url,
-                    headers={"Authorization": f"Bearer {settings.jev_api_key}"},
-                    json={"model": settings.jev_model, "state": query, "questions": questions},
-                )
-                response.raise_for_status()
-                data = response.json()
-        except httpx.TimeoutException:
-            raise GatewayError("gateway-timeout") from None
-        except httpx.HTTPError:
-            raise GatewayError("gateway-http-error") from None
-        except (ValueError, TypeError):
-            raise GatewayError("gateway-invalid-response") from None
+        data = OpenCodeJevProvider(transport=self.transport).request(
+            query, questions, stage="reranker", logger=log,
+        )
 
         try:
             if not isinstance(data, dict) or not isinstance(data.get("answers"), dict):
@@ -80,6 +61,7 @@ class JevReranker:
                     raise ValueError
                 scored.append({**candidate, "score": float(answer["noul"])})
         except (KeyError, ValueError, TypeError, OverflowError):
+            log.exception("Jev reranker response validation failed")
             raise GatewayError("gateway-invalid-response") from None
 
         scored.sort(key=lambda candidate: candidate["score"], reverse=True)
