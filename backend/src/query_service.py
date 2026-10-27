@@ -61,6 +61,8 @@ def _rewrite(query):
 class _RewriteState(TypedDict):
     query: str
     rewritten_query: str
+    rrf: list
+    contexts: list
 
 
 class QueryService:
@@ -75,12 +77,18 @@ class QueryService:
         self.rewriter = rewriter or _rewrite
         graph = StateGraph(_RewriteState)
         graph.add_node("rewrite", self._rewrite_node)
+        graph.add_node("retrieve", self._retrieve_node)
         graph.add_edge(START, "rewrite")
-        graph.add_edge("rewrite", END)
+        graph.add_edge("rewrite", "retrieve")
+        graph.add_edge("retrieve", END)
         self._rewrite_graph = graph.compile()
 
     def _rewrite_node(self, state: _RewriteState):
         return {"rewritten_query": self.rewriter(state["query"])}
+
+    def _retrieve_node(self, state: _RewriteState):
+        rrf, contexts = self.retriever_factory().retrieve(state["rewritten_query"])
+        return {"rrf": rrf, "contexts": contexts}
 
     def run(self, query: str, *, retrieve_only: bool = False) -> QueryResult:
         started = time.perf_counter()
@@ -101,8 +109,13 @@ class QueryService:
                 result.answer = BLOCK_REFUSAL
             elif result.route == "RAG":
                 stage = "retrieval"
-                result.rewritten_query = self._rewrite_graph.invoke({"query": query})["rewritten_query"]
-                result.rrf, result.contexts = self.retriever_factory().retrieve(result.rewritten_query)
+                # Apply completed nodes before a later failure can interrupt the graph.
+                for update in self._rewrite_graph.stream({"query": query}, stream_mode="updates"):
+                    if "rewrite" in update:
+                        result.rewritten_query = update["rewrite"]["rewritten_query"]
+                    if "retrieve" in update:
+                        result.rrf = update["retrieve"]["rrf"]
+                        result.contexts = update["retrieve"]["contexts"]
                 if not retrieve_only:
                     stage = "generation"
                     result.answer = self.generator_factory().generate(query, result.contexts)
