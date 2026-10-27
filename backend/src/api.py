@@ -2,7 +2,7 @@
 from functools import wraps
 from threading import Lock
 from types import SimpleNamespace
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
@@ -96,6 +96,39 @@ class QueryResponse(BaseModel):
     jev_decision_ms: float | None
     total_request_ms: float
     error: str | None
+
+
+class EvaluationRequest(QueryRequest):
+    answer: StrictStr = Field(min_length=1)
+    contexts: list[Annotated[StrictStr, Field(min_length=1)]]
+
+    @field_validator("answer")
+    @classmethod
+    def nonblank_answer(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("answer must not be blank")
+        return value
+
+    @field_validator("contexts")
+    @classmethod
+    def nonblank_contexts(cls, value: list[str]) -> list[str]:
+        if any(not context.strip() for context in value):
+            raise ValueError("contexts must not be blank")
+        return value
+
+
+class EvaluationResponse(BaseModel):
+    faithfulness: float | None = Field(allow_inf_nan=False)
+    answer_relevancy: float | None = Field(allow_inf_nan=False)
+    context_precision: float | None = Field(allow_inf_nan=False)
+
+
+@app.post("/api/evaluate", response_model=EvaluationResponse)
+def evaluate(
+    request: EvaluationRequest,
+    service: QueryService = Depends(get_query_service),
+) -> EvaluationResponse:
+    return EvaluationResponse(**service.evaluate(request.query, request.answer, request.contexts))
 
 
 @app.get("/api/health")

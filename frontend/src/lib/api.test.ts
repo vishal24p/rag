@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { sendQuery, validPrompt } from "./api.ts";
+import { sendEvaluation, sendQuery, validPrompt } from "./api.ts";
 
 const originalFetch = globalThis.fetch;
 const response = {
@@ -99,6 +99,29 @@ try {
   controller.abort();
   resolve(Response.json(response));
   await assert.rejects(pending, error => error instanceof DOMException && error.name === "AbortError");
+  const evaluation = { query: "original question", answer: "original answer", contexts: ["second", "first"] };
+  const scores = { faithfulness: 0.8, answer_relevancy: 0.9, context_precision: 0.7 };
+  globalThis.fetch = async (url, options) => {
+    assert.equal(url, "/api/evaluate");
+    assert.equal(options?.method, "POST");
+    assert.equal(options?.body, JSON.stringify(evaluation));
+    return Response.json(scores);
+  };
+  assert.deepEqual(await sendEvaluation(evaluation), scores);
+  globalThis.fetch = async () => Response.json({ ...scores, faithfulness: null });
+  assert.deepEqual(await sendEvaluation(evaluation), { ...scores, faithfulness: null });
+  for (const body of [null, {}, { ...scores, faithfulness: "0.8" }, { ...scores, details: "private" }]) {
+    globalThis.fetch = async () => Response.json(body);
+    await assert.rejects(sendEvaluation(evaluation), /Evaluation unavailable/);
+  }
+  for (const status of [422, 500, 503]) {
+    globalThis.fetch = async () => Response.json({ detail: "PRIVATE" }, { status });
+    await assert.rejects(sendEvaluation(evaluation), /Evaluation unavailable/);
+  }
+  globalThis.fetch = async () => new Response("not json");
+  await assert.rejects(sendEvaluation(evaluation), /Evaluation unavailable/);
+  globalThis.fetch = async () => { throw new Error("PRIVATE transport"); };
+  await assert.rejects(sendEvaluation(evaluation), /Evaluation unavailable/);
   console.log("API response, error and late-cancellation checks passed.");
 } finally {
   globalThis.fetch = originalFetch;

@@ -42,7 +42,7 @@ import {
   PromptInputActions,
   PromptInputTextarea,
 } from "@/components/prompt-kit/prompt-input";
-import { sendQuery, validPrompt, type QueryResponse } from "@/lib/api";
+import { sendEvaluation, sendQuery, validPrompt, type EvaluationResponse, type QueryResponse } from "@/lib/api";
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -50,6 +50,8 @@ type ChatMessage = {
   stopped?: boolean;
   result?: QueryResponse;
   error?: boolean;
+  query?: string;
+  evaluation?: "running" | EvaluationResponse;
 };
 type Thread = { id: string; title: string; messages: ChatMessage[] };
 const initialThreads: Thread[] = [{ id: "welcome", title: "New conversation", messages: [] }];
@@ -83,6 +85,7 @@ function ChatApp() {
   const [searching, setSearching] = useState(false);
   const [pending, setPending] = useState<PendingRequest | null>(null);
   const requestRef = useRef<PendingRequest | null>(null);
+  const evaluationRef = useRef(new Set<string>());
   const composerRef = useRef<HTMLDivElement>(null);
   const active = threads.find(thread => thread.id === activeId)!;
 
@@ -140,7 +143,7 @@ function ChatApp() {
       title: thread.messages.length ? thread.title : text.trim().slice(0, 38),
       messages: [...thread.messages,
         { id: crypto.randomUUID(), role: "user", text },
-        { id: messageId, role: "assistant", text: "" }],
+        { id: messageId, role: "assistant", text: "", query: text }],
     } : thread));
     setInput("");
     try {
@@ -165,6 +168,28 @@ function ChatApp() {
         requestRef.current = null;
         setPending(null);
       }
+    }
+  }
+  async function evaluateAnswer(threadId: string, messageId: string) {
+    const message = threads.find(thread => thread.id === threadId)?.messages.find(row => row.id === messageId);
+    const result = message?.result;
+    if (!message?.query || message.stopped || message.error || result?.status !== "ok" ||
+      result.route !== "RAG" || result.blocked || !result.answer?.trim() ||
+      message.evaluation || evaluationRef.current.has(messageId)) return;
+    // Claim before awaiting or rendering, so two clicks cannot start two requests.
+    evaluationRef.current.add(messageId);
+    const update = (evaluation: "running" | EvaluationResponse) => setThreads(prev => prev.map(thread => thread.id === threadId ? {
+      ...thread,
+      messages: thread.messages.map(row => row.id === messageId ? { ...row, evaluation } : row),
+    } : thread));
+    update("running");
+    try {
+      update(await sendEvaluation({
+        query: message.query, answer: result.answer,
+        contexts: result.contexts.map(chunk => chunk.content),
+      }));
+    } catch {
+      update({ faithfulness: null, answer_relevancy: null, context_precision: null });
     }
   }
   async function copy(text: string) {
@@ -392,6 +417,28 @@ function ChatApp() {
                                   Browser waiting cancelled; server processing may continue.
                                 </p>
                               )}
+                              {message.result?.status === "ok" && message.result.route === "RAG" &&
+                                !message.result.blocked && !!message.result.answer?.trim() &&
+                                !message.stopped && !message.error && message.query && (
+                                  <div className="mt-2" aria-live="polite">
+                                    {!message.evaluation || message.evaluation === "running" ? (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={message.evaluation === "running"}
+                                        onClick={() => evaluateAnswer(active.id, message.id)}
+                                      >
+                                        {message.evaluation === "running" ? "Evaluating..." : "Evaluate Answer"}
+                                      </Button>
+                                    ) : (
+                                      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                                        <div><dt>Faithfulness</dt><dd>{message.evaluation.faithfulness?.toFixed(3) ?? "N/A"}</dd></div>
+                                        <div><dt>Answer relevancy</dt><dd>{message.evaluation.answer_relevancy?.toFixed(3) ?? "N/A"}</dd></div>
+                                        <div><dt>Context precision</dt><dd>{message.evaluation.context_precision?.toFixed(3) ?? "N/A"}</dd></div>
+                                      </dl>
+                                    )}
+                                  </div>
+                                )}
                               {message.result?.status === "ok" && <div
                                 className={`message-actions ${index === active.messages.length - 1 ? "last-actions" : ""}`}
                               >

@@ -11,6 +11,33 @@ export type QueryResponse = {
   error: string | null;
 };
 
+export type EvaluationResponse = {
+  faithfulness: number | null;
+  answer_relevancy: number | null;
+  context_precision: number | null;
+};
+
+export async function sendEvaluation(input: {
+  query: string; answer: string; contexts: string[];
+}): Promise<EvaluationResponse> {
+  try {
+    const response = await fetch("/api/evaluate", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (response.status !== 200) throw new Error();
+    const body: unknown = await response.json();
+    if (!body || typeof body !== "object") throw new Error();
+    const row = body as Record<string, unknown>;
+    const metrics = ["faithfulness", "answer_relevancy", "context_precision"];
+    if (Object.keys(row).length !== 3 || !metrics.every(name => nullableNumber(row[name])))
+      throw new Error();
+    return row as EvaluationResponse;
+  } catch {
+    throw new Error("Evaluation unavailable.");
+  }
+}
+
 export function validPrompt(text: string) {
   return text.trim().length > 0 && text.length <= 10000;
 }

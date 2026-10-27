@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import logging
+import math
 import time
 from typing import TypedDict
 from uuid import uuid4
@@ -72,6 +73,8 @@ class _QueryState(TypedDict, total=False):
     rrf: list
     contexts: list
     answer: str
+    evaluation_only: bool
+    evaluation: dict[str, float | None]
 
 
 class QueryService:
@@ -91,7 +94,11 @@ class QueryService:
         graph.add_node("rewrite", self._rewrite_node)
         graph.add_node("retrieve", self._retrieve_node)
         graph.add_node("generate", self._generate_node)
-        graph.add_edge(START, "gateway")
+        graph.add_node("evaluate", self._evaluation_node)
+        graph.add_conditional_edges(
+            START, lambda state: "evaluate" if state.get("evaluation_only") else "gateway",
+            ["evaluate", "gateway"],
+        )
         graph.add_conditional_edges(
             "gateway", self._route, [END, "blocked", "direct", "rewrite"],
         )
@@ -103,6 +110,7 @@ class QueryService:
             [END, "generate"],
         )
         graph.add_edge("generate", END)
+        graph.add_edge("evaluate", END)
         self._graph = graph.compile()
 
     def _gateway_node(self, state: _QueryState):
@@ -148,6 +156,35 @@ class QueryService:
 
     def _generate_node(self, state: _QueryState):
         return {"answer": self.generator_factory().generate(state["query"], state["contexts"])}
+
+    def _evaluation_node(self, state: _QueryState):
+        scores: dict[str, float | None] = {"faithfulness": None, "answer_relevancy": None, "context_precision": None}
+        try:
+            from src.evaluation.judge import build_judge_llm, build_judge_embeddings
+            from src.evaluation.ragas_runner import score_with_ragas
+
+            result = score_with_ragas(
+                state["query"], state["contexts"], state["answer"],
+                build_judge_llm(), build_judge_embeddings(),
+            )["mean"]
+            for name in scores:
+                key = "llm_context_precision_without_reference" if name == "context_precision" else name
+                value = result.get(key)
+                scores[name] = float(value) if value is not None and math.isfinite(value) else None
+        except Exception as exc:
+            log.warning("evaluation failed request_id=%s error=%s", state["request_id"], type(exc).__name__)
+        log.info(
+            "evaluation_result request_id=%s faithfulness=%s answer_relevancy=%s context_precision=%s",
+            state["request_id"], scores["faithfulness"], scores["answer_relevancy"], scores["context_precision"],
+        )
+        return {"evaluation": scores}
+
+    def evaluate(self, query: str, answer: str, contexts: list[str]) -> dict[str, float | None]:
+        result = self._graph.invoke({
+            "request_id": uuid4().hex, "evaluation_only": True,
+            "query": query, "answer": answer, "contexts": contexts,
+        })
+        return result["evaluation"]
 
     def run(self, query: str, *, retrieve_only: bool = False) -> QueryResult:
         started = time.perf_counter()
