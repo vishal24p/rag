@@ -27,7 +27,7 @@ The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked,
 
 ### Current â€” Jev gateway
 
-Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached Ollama client with its own prompt.
+Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached Ollama client with its own prompt. QueryService compiles one stateless LangGraph per service: gateway selects blocked refusal, DIRECT generation, or RAG rewrite/retrieval/generation. Gateway failures terminate safely. Retrieve-only requests stop after RAG retrieval or immediately after a DIRECT decision. Each request streams fresh state into its existing QueryResult, preserving partial results, safe errors, request IDs and timings; there is no checkpointing or conversation memory.
 
 ```text
 React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retrieval_route)

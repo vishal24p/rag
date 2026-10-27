@@ -391,3 +391,23 @@ def test_allowlisted_gateway_error_from_downstream_stays_safe(route):
     gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, route))
     result = QueryService(gateway, fail, fail, fail, lambda query: query).run("q")
     assert result.status == "error" and result.error == "gateway-timeout"
+
+@pytest.mark.parametrize("outcome", ["rag", "direct", "blocked", "gateway-error", "retrieval-error", "generation-error"])
+def test_exactly_one_final_metrics_log_for_every_outcome(caplog, outcome):
+    import logging
+
+    def fail(*args):
+        raise RuntimeError("SECRET")
+
+    gateway = SimpleNamespace(decide=fail if outcome == "gateway-error" else lambda query: GatewayDecision(
+        1 if outcome == "blocked" else 0, "DIRECT" if outcome == "direct" else "RAG",
+    ))
+    retriever = SimpleNamespace(retrieve=fail if outcome == "retrieval-error" else lambda query: ([], []))
+    generator = SimpleNamespace(generate=fail if outcome == "generation-error" else lambda *args: "answer")
+    with caplog.at_level(logging.INFO, logger="src.query_service"):
+        result = QueryService(gateway, lambda: retriever, lambda: generator, lambda: generator, lambda query: query).run("q")
+    records = [record for record in caplog.records if record.message.startswith("request_result ")]
+    assert len(records) == 1
+    assert result.request_id in records[0].message
+    assert f"status={result.status}" in records[0].message
+    assert result.total_request_ms >= result.jev_decision_ms >= 0
