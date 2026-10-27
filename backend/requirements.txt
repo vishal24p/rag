@@ -10,6 +10,9 @@ llama-index-embeddings-ollama>=0.5
 llama-index>=0.12
 langgraph==1.2.12
 
+# --- Local reranker ---
+sentence-transformers==6.1.0
+
 # --- Postgres / vector store driver ---
 psycopg[binary]>=3.1
 

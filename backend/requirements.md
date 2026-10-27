@@ -31,7 +31,7 @@ written; loosen them if your env already has working newer releases.
 
 - `ollama` -- the official Ollama Python SDK, used by the existing
   LlamaIndex Ollama generation, rewriting and embedding integrations.
-- `httpx` -- the Jev gateway and reranker call the selected OpenCode Zen or Get Jev AI endpoint.
+- `httpx` -- the Jev gateway calls the selected OpenCode Zen or Get Jev AI endpoint.
   Configure `JEV_API_KEY`, `JEV_API_URL`, `JEV_MODEL`, `JEV_TIMEOUT_SECONDS`,
   `JEV_BLOCK_THRESHOLD` and `JEV_KB_DESCRIPTION` in `.env`.
 - `llama-index-core` -- Document / PromptTemplate / ChatMessage /
@@ -64,16 +64,14 @@ written; loosen them if your env already has working newer releases.
 - `pgvector` -- ParadedDB side, not strictly needed on the client; the
   `CREATE EXTENSION` lives server-side.
 
-### 3. Jev reranker
+### 3. Local BGE reranker
 
-- No local model package is needed. The reranker uses `httpx` to send one
-  System One request with one Noul relevance question per candidate chunk.
-- `JEV_RERANK_PROMPT_PATH` selects the editable Markdown instructions file
-  (default `prompts/jev_reranker.md`, relative to `backend/` unless absolute).
-  The rewritten query is shared state; each question includes the prompt and
-  its retrieved candidate chunk text, which is sent to the selected Jev provider for reranking.
-  One request supports at most 32 candidates for OpenCode or 20 for Get Jev AI. Noul probabilities replace scores;
-  descending score order and `RERANK_TOP_N` select the final context.
+- `sentence-transformers==6.1.0` -- `CrossEncoder` scores each query/chunk
+  pair locally with the English `BAAI/bge-reranker-base` model. Import and
+  model loading happen on the first non-empty rerank call; weights download
+  then if absent from the Hugging Face cache. Query and chunk text stay local.
+- Descending relevance scores and `RERANK_TOP_N` select final context from
+  the existing 20-candidate retrieval pool (five chunks by default).
 
 ### 4. RAGAS evaluation stack
 
@@ -127,6 +125,7 @@ llama-index-llms-ollama>=0.3
 llama-index-embeddings-ollama>=0.5
 llama-index>=0.12
 langgraph==1.2.12
+sentence-transformers==6.1.0
 psycopg[binary]>=3.1
 ragas==0.2.7
 langchain-ollama>=0.2
@@ -151,6 +150,7 @@ inline in `src/llm/factory.py` and `src/evaluation/judge.py`.
 python -c "
 import ollama, psycopg, fastapi, uvicorn, httpx
 from langgraph.graph import StateGraph
+from sentence_transformers import CrossEncoder
 import llama_index.core, llama_index.llms.ollama, llama_index.embeddings.ollama
 from ragas.evaluation import evaluate
 from langchain_ollama import ChatOllama
@@ -168,4 +168,4 @@ likely culprits, in order:
    `src/llm/factory.py:build_llm()`.
 3. `pytest-asyncio` not needed -- tests are synchronous.
 
-Set `JEV_PROVIDER=1` (default) for OpenCode or `2` for Get Jev AI. Option2 uses `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` for both routing and reranking, with no fallback. No local Laya package or model is required.
+Set `JEV_PROVIDER=1` (default) for OpenCode or `2` for Get Jev AI. Option2 uses `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` for routing, with no fallback. Reranking uses local BGE. No local Laya package or model is required.
