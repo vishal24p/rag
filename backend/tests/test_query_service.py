@@ -47,32 +47,73 @@ def test_rag_preserves_retrieval_rewrite_and_original_generation_query():
     assert result.query == "original"
 
 
-def test_rewrite_executes_as_langgraph_node(monkeypatch):
+@pytest.mark.parametrize("chunks", [[], [{"content": "context", "chunk_id": 1, "score": 0.8}]])
+def test_rewrite_and_retrieval_execute_as_langgraph_nodes(monkeypatch, chunks):
     from langgraph.pregel import Pregel
 
-    invoke = Pregel.invoke
+    stream = Pregel.stream
     updates = []
 
     def capture(self, *args, **kwargs):
-        kwargs["stream_mode"] = "updates"
-        node_updates = invoke(self, *args, **kwargs)
-        updates.extend(node_updates)
-        return {**args[0], **node_updates[0]["rewrite"]}
+        for update in stream(self, *args, **kwargs):
+            if isinstance(update, tuple):
+                if update[0] == "updates":
+                    updates.append(update[1])
+            else:
+                updates.append(update)
+            yield update
 
-    monkeypatch.setattr(Pregel, "invoke", capture)
+    monkeypatch.setattr(Pregel, "stream", capture)
     calls = []
     gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
-    retriever = SimpleNamespace(retrieve=lambda query: ([], []))
+    retriever = SimpleNamespace(
+        retrieve=lambda query: calls.append(("retrieve", query)) or (chunks, chunks),
+    )
+
+    def forbidden():
+        raise AssertionError("generator constructed")
+
     service = QueryService(
-        gateway, lambda: retriever,
-        rewriter=lambda query: calls.append(query) or "rewritten",
+        gateway, lambda: retriever, forbidden,
+        rewriter=lambda query: calls.append(("rewrite", query)) or "rewritten",
     )
     result = service.run("original", retrieve_only=True)
 
     assert result.status == "ok"
-    assert result.rewritten_query == "rewritten"
-    assert calls == ["original"]
-    assert updates == [{"rewrite": {"rewritten_query": "rewritten"}}]
+    assert result.query == "original" and result.rewritten_query == "rewritten"
+    assert result.rrf == result.contexts == chunks
+    assert result.answer is None
+    assert calls == [("rewrite", "original"), ("retrieve", "rewritten")]
+    assert updates == [
+        {"rewrite": {"rewritten_query": "rewritten"}},
+        {"retrieve": {"rrf": chunks, "contexts": chunks}},
+    ]
+
+
+def test_retrieval_failure_preserves_rewrite_and_stops_generation(caplog):
+    failure = RuntimeError("SECRET retrieval failure")
+    calls = []
+
+    def fail(query):
+        calls.append(query)
+        raise failure
+
+    def forbidden():
+        raise AssertionError("generator constructed")
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=fail)
+    result = QueryService(
+        gateway, lambda: retriever, forbidden, rewriter=lambda query: "rewritten",
+    ).run("original")
+
+    assert calls == ["rewritten"]
+    assert result.status == "error" and result.error == "retrieval-error"
+    assert result.query == "original" and result.rewritten_query == "rewritten"
+    assert result.rrf == result.contexts == []
+    assert "SECRET" not in result.answer
+    assert result.request_id in caplog.text and "stage=retrieval" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
 
 
 def test_rewrite_graph_compiles_once_without_constructing_components(monkeypatch):
