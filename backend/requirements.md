@@ -44,11 +44,14 @@ written; loosen them if your env already has working newer releases.
 - `llama-index` -- aggregate meta-package; installing it pulls in
   `llama-index-core` + community integrations.
 - `langgraph==1.2.12` -- QueryService compiles a graph once per service.
-  Its private TypedDict state carries the original query, rewritten query, RRF
-  results and contexts. Nodes call the injected rewriter and lazy retriever;
-  edges run `START -> rewrite -> retrieve -> END`. Each RAG request streams
-  fresh state updates into its result, preserving the rewrite if retrieval fails.
-  Retrieval uses the rewrite; generation stays outside the graph with the original query.
+  Its private TypedDict state carries the original query, rewritten query,
+  retrieve-only flag, RRF results, contexts and answer. Nodes call the injected
+  rewriter, lazy retriever and lazy generator. Edges run
+  `START -> rewrite -> retrieve -> generate -> END`; retrieve-only exits after
+  retrieval. Each RAG request streams fresh state updates into its result,
+  preserving completed work on failure. Retrieval uses the rewrite; generation
+  uses the original query. The adapter sets the generation error stage after
+  retrieval completes, before advancing a stream that may raise without a final state.
   There is no checkpointer or request memory.
 
 ### 2. Postgres / vector store driver

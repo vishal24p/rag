@@ -60,9 +60,11 @@ def _rewrite(query):
 
 class _RewriteState(TypedDict):
     query: str
+    retrieve_only: bool
     rewritten_query: str
     rrf: list
     contexts: list
+    answer: str
 
 
 class QueryService:
@@ -78,9 +80,14 @@ class QueryService:
         graph = StateGraph(_RewriteState)
         graph.add_node("rewrite", self._rewrite_node)
         graph.add_node("retrieve", self._retrieve_node)
+        graph.add_node("generate", self._generate_node)
         graph.add_edge(START, "rewrite")
         graph.add_edge("rewrite", "retrieve")
-        graph.add_edge("retrieve", END)
+        graph.add_conditional_edges(
+            "retrieve", lambda state: END if state["retrieve_only"] else "generate",
+            [END, "generate"],
+        )
+        graph.add_edge("generate", END)
         self._rewrite_graph = graph.compile()
 
     def _rewrite_node(self, state: _RewriteState):
@@ -89,6 +96,9 @@ class QueryService:
     def _retrieve_node(self, state: _RewriteState):
         rrf, contexts = self.retriever_factory().retrieve(state["rewritten_query"])
         return {"rrf": rrf, "contexts": contexts}
+
+    def _generate_node(self, state: _RewriteState):
+        return {"answer": self.generator_factory().generate(state["query"], state["contexts"])}
 
     def run(self, query: str, *, retrieve_only: bool = False) -> QueryResult:
         started = time.perf_counter()
@@ -110,15 +120,19 @@ class QueryService:
             elif result.route == "RAG":
                 stage = "retrieval"
                 # Apply completed nodes before a later failure can interrupt the graph.
-                for update in self._rewrite_graph.stream({"query": query}, stream_mode="updates"):
+                for update in self._rewrite_graph.stream(
+                    {"query": query, "retrieve_only": retrieve_only}, stream_mode="updates",
+                ):
                     if "rewrite" in update:
                         result.rewritten_query = update["rewrite"]["rewritten_query"]
                     if "retrieve" in update:
                         result.rrf = update["retrieve"]["rrf"]
                         result.contexts = update["retrieve"]["contexts"]
-                if not retrieve_only:
-                    stage = "generation"
-                    result.answer = self.generator_factory().generate(query, result.contexts)
+                        # Set before advancing the stream: a failed node yields no update.
+                        if not retrieve_only:
+                            stage = "generation"
+                    if "generate" in update:
+                        result.answer = update["generate"]["answer"]
             elif not retrieve_only:
                 stage = "generation"
                 result.answer = self.direct_generator_factory().generate(query)
