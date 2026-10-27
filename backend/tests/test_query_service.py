@@ -48,7 +48,8 @@ def test_rag_preserves_retrieval_rewrite_and_original_generation_query():
 
 
 @pytest.mark.parametrize("chunks", [[], [{"content": "context", "chunk_id": 1, "score": 0.8}]])
-def test_rewrite_and_retrieval_execute_as_langgraph_nodes(monkeypatch, chunks):
+@pytest.mark.parametrize("retrieve_only", [True, False])
+def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only):
     from langgraph.pregel import Pregel
 
     stream = Pregel.stream
@@ -73,21 +74,54 @@ def test_rewrite_and_retrieval_execute_as_langgraph_nodes(monkeypatch, chunks):
     def forbidden():
         raise AssertionError("generator constructed")
 
+    generator = SimpleNamespace(
+        generate=lambda query, contexts: calls.append(("generate", query, contexts)) or "answer",
+    )
     service = QueryService(
-        gateway, lambda: retriever, forbidden,
+        gateway, lambda: retriever, forbidden if retrieve_only else lambda: generator,
         rewriter=lambda query: calls.append(("rewrite", query)) or "rewritten",
     )
-    result = service.run("original", retrieve_only=True)
+    result = service.run("original", retrieve_only=retrieve_only)
 
     assert result.status == "ok"
     assert result.query == "original" and result.rewritten_query == "rewritten"
     assert result.rrf == result.contexts == chunks
-    assert result.answer is None
-    assert calls == [("rewrite", "original"), ("retrieve", "rewritten")]
+    assert result.answer == (None if retrieve_only else "answer")
+    assert calls == [("rewrite", "original"), ("retrieve", "rewritten")] + (
+        [] if retrieve_only else [("generate", "original", chunks)]
+    )
     assert updates == [
         {"rewrite": {"rewritten_query": "rewritten"}},
         {"retrieve": {"rrf": chunks, "contexts": chunks}},
-    ]
+    ] + ([] if retrieve_only else [{"generate": {"answer": "answer"}}])
+
+
+@pytest.mark.parametrize("factory_failure", [False, True])
+def test_generation_failure_preserves_completed_retrieval(caplog, factory_failure):
+    failure = RuntimeError("SECRET generation failure")
+    rrf, contexts = ["candidate"], ["final context"]
+    calls = []
+
+    def fail(*args):
+        calls.append(args)
+        raise failure
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=lambda query: (rrf, contexts))
+    result = QueryService(
+        gateway, lambda: retriever,
+        fail if factory_failure else lambda: SimpleNamespace(generate=fail),
+        rewriter=lambda query: "rewritten",
+    ).run("original")
+
+    assert calls == [() if factory_failure else ("original", contexts)]
+    assert result.status == "error" and result.error == "generation-error"
+    assert result.query == "original" and result.rewritten_query == "rewritten"
+    assert result.rrf == rrf and result.contexts == contexts
+    assert "SECRET" not in result.answer
+    assert result.request_id in caplog.text and "stage=generation" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+    assert result.total_request_ms >= result.jev_decision_ms >= 0
 
 
 def test_retrieval_failure_preserves_rewrite_and_stops_generation(caplog):
