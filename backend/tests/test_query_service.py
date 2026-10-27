@@ -90,7 +90,9 @@ def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only
     assert calls == [("rewrite", "original"), ("retrieve", "rewritten")] + (
         [] if retrieve_only else [("generate", "original", chunks)]
     )
-    assert updates == [
+    assert list(updates[0]) == ["gateway"]
+    assert updates[0]["gateway"]["route"] == "RAG"
+    assert updates[1:] == [
         {"rewrite": {"rewritten_query": "rewritten"}},
         {"retrieve": {"rrf": chunks, "contexts": chunks}},
     ] + ([] if retrieve_only else [{"generate": {"answer": "answer"}}])
@@ -345,7 +347,8 @@ def test_all_routes_execute_in_one_graph(monkeypatch, caplog, score, route, retr
     assert executed == nodes
     assert calls == ["original"]
     assert result.status == ("error" if route == "UNKNOWN" else "blocked" if score > 0.5 else "ok")
-    assert result.answer == ("direct:original" if nodes[-1] == "direct" else result.answer)
+    if nodes[-1] == "direct":
+        assert result.answer == "direct:original"
     assert result.total_request_ms >= result.jev_decision_ms >= 0
     assert sum(record.message.startswith("request_result ") for record in caplog.records) == 1
 

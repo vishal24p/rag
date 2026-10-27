@@ -58,7 +58,14 @@ def _rewrite(query):
     return rewrite_query(query)
 
 
-class _RewriteState(TypedDict):
+class _QueryState(TypedDict, total=False):
+    request_id: str
+    route: str
+    block_score: float
+    status: str
+    blocked: bool
+    error: str
+    jev_decision_ms: float
     query: str
     retrieve_only: bool
     rewritten_query: str
@@ -77,27 +84,67 @@ class QueryService:
         self.generator_factory = generator_factory or _generator
         self.direct_generator_factory = direct_generator_factory or _direct_generator
         self.rewriter = rewriter or _rewrite
-        graph = StateGraph(_RewriteState)
+        graph = StateGraph(_QueryState)
+        graph.add_node("gateway", self._gateway_node)
+        graph.add_node("blocked", self._blocked_node)
+        graph.add_node("direct", self._direct_node)
         graph.add_node("rewrite", self._rewrite_node)
         graph.add_node("retrieve", self._retrieve_node)
         graph.add_node("generate", self._generate_node)
-        graph.add_edge(START, "rewrite")
+        graph.add_edge(START, "gateway")
+        graph.add_conditional_edges(
+            "gateway", self._route, [END, "blocked", "direct", "rewrite"],
+        )
+        graph.add_edge("blocked", END)
+        graph.add_edge("direct", END)
         graph.add_edge("rewrite", "retrieve")
         graph.add_conditional_edges(
             "retrieve", lambda state: END if state["retrieve_only"] else "generate",
             [END, "generate"],
         )
         graph.add_edge("generate", END)
-        self._rewrite_graph = graph.compile()
+        self._graph = graph.compile()
 
-    def _rewrite_node(self, state: _RewriteState):
+    def _gateway_node(self, state: _QueryState):
+        started = time.perf_counter()
+        try:
+            decision = (self.gateway or OpenCodeJevProvider()).decide(state["query"])
+            decision = GatewayDecision(decision.request_block, decision.retrieval_route)
+            update = {"route": decision.retrieval_route, "block_score": decision.request_block}
+        except Exception as exc:
+            log.exception("request failed request_id=%s stage=gateway", state["request_id"])
+            update = {
+                "status": "error",
+                "error": str(exc) if isinstance(exc, GatewayError) and str(exc) in SAFE_GATEWAY_ERRORS else "gateway-error",
+                "answer": "The request could not be processed. Please try again later.",
+            }
+        finally:
+            elapsed = (time.perf_counter() - started) * 1000
+        return {**update, "jev_decision_ms": elapsed}
+
+    def _route(self, state: _QueryState):
+        if state.get("status") == "error":
+            return END
+        if state["block_score"] > settings.jev_block_threshold:
+            return "blocked"
+        if state["route"] == "RAG":
+            return "rewrite"
+        return END if state["retrieve_only"] else "direct"
+
+    def _blocked_node(self, state: _QueryState):
+        return {"blocked": True, "status": "blocked", "answer": BLOCK_REFUSAL}
+
+    def _direct_node(self, state: _QueryState):
+        return {"answer": self.direct_generator_factory().generate(state["query"])}
+
+    def _rewrite_node(self, state: _QueryState):
         return {"rewritten_query": self.rewriter(state["query"])}
 
-    def _retrieve_node(self, state: _RewriteState):
+    def _retrieve_node(self, state: _QueryState):
         rrf, contexts = self.retriever_factory().retrieve(state["rewritten_query"])
         return {"rrf": rrf, "contexts": contexts}
 
-    def _generate_node(self, state: _RewriteState):
+    def _generate_node(self, state: _QueryState):
         return {"answer": self.generator_factory().generate(state["query"], state["contexts"])}
 
     def run(self, query: str, *, retrieve_only: bool = False) -> QueryResult:
@@ -105,37 +152,18 @@ class QueryService:
         result = QueryResult(request_id=uuid4().hex, query=query)
         stage = "gateway"
         try:
-            decision_started = time.perf_counter()
-            try:
-                decision = (self.gateway or OpenCodeJevProvider()).decide(query)
-                decision = GatewayDecision(decision.request_block, decision.retrieval_route)
-            finally:
-                result.jev_decision_ms = (time.perf_counter() - decision_started) * 1000
-            result.route = decision.retrieval_route
-            result.block_score = decision.request_block
-            if decision.request_block > settings.jev_block_threshold:
-                result.blocked = True
-                result.status = "blocked"
-                result.answer = BLOCK_REFUSAL
-            elif result.route == "RAG":
-                stage = "retrieval"
-                # Apply completed nodes before a later failure can interrupt the graph.
-                for update in self._rewrite_graph.stream(
-                    {"query": query, "retrieve_only": retrieve_only}, stream_mode="updates",
-                ):
-                    if "rewrite" in update:
-                        result.rewritten_query = update["rewrite"]["rewritten_query"]
-                    if "retrieve" in update:
-                        result.rrf = update["retrieve"]["rrf"]
-                        result.contexts = update["retrieve"]["contexts"]
-                        # Set before advancing the stream: a failed node yields no update.
-                        if not retrieve_only:
-                            stage = "generation"
-                    if "generate" in update:
-                        result.answer = update["generate"]["answer"]
-            elif not retrieve_only:
-                stage = "generation"
-                result.answer = self.direct_generator_factory().generate(query)
+            # Apply completed nodes before advancing to a node that might fail.
+            for update in self._graph.stream(
+                {"request_id": result.request_id, "query": query, "retrieve_only": retrieve_only},
+                stream_mode="updates",
+            ):
+                for node, values in update.items():
+                    for name, value in values.items():
+                        setattr(result, name, value)
+                    if node == "gateway":
+                        stage = "retrieval" if result.route == "RAG" else "generation"
+                    elif node == "retrieve" and not retrieve_only:
+                        stage = "generation"
         except Exception as exc:
             log.exception("request failed request_id=%s stage=%s", result.request_id, stage)
             result.status = "error"
