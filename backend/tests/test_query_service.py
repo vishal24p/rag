@@ -307,3 +307,84 @@ def test_downstream_failure_logs_original_exception_and_request_id(caplog, stage
     assert result.request_id in caplog.text
     assert f"stage={stage}" in caplog.text
     assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+
+@pytest.mark.parametrize("score,route,retrieve_only,nodes", [
+    (0.6, "RAG", False, ["gateway", "blocked"]),
+    (0.6, "DIRECT", False, ["gateway", "blocked"]),
+    (0.5, "DIRECT", False, ["gateway", "direct"]),
+    (0, "DIRECT", True, ["gateway"]),
+    (0, "UNKNOWN", False, ["gateway"]),
+])
+def test_all_routes_execute_in_one_graph(monkeypatch, caplog, score, route, retrieve_only, nodes):
+    import logging
+    from langgraph.pregel import Pregel
+
+    original_stream = Pregel.stream
+    invocations, executed, calls = [], [], []
+
+    def capture(self, *args, **kwargs):
+        invocations.append(self)
+        for update in original_stream(self, *args, **kwargs):
+            executed.extend(update)
+            yield update
+
+    monkeypatch.setattr(Pregel, "stream", capture)
+
+    def forbidden(*args):
+        pytest.fail("downstream RAG component called")
+
+    gateway = SimpleNamespace(decide=lambda query: calls.append(query) or SimpleNamespace(
+        request_block=score, retrieval_route=route,
+    ))
+    direct = SimpleNamespace(generate=lambda query: "direct:" + query)
+    with caplog.at_level(logging.INFO, logger="src.query_service"):
+        result = QueryService(gateway, forbidden, forbidden, lambda: direct, forbidden).run(
+            "original", retrieve_only=retrieve_only,
+        )
+    assert len(invocations) == 1
+    assert executed == nodes
+    assert calls == ["original"]
+    assert result.status == ("error" if route == "UNKNOWN" else "blocked" if score > 0.5 else "ok")
+    assert result.answer == ("direct:original" if nodes[-1] == "direct" else result.answer)
+    assert result.total_request_ms >= result.jev_decision_ms >= 0
+    assert sum(record.message.startswith("request_result ") for record in caplog.records) == 1
+
+
+@pytest.mark.parametrize("failure_kind", ["factory", "decision", "validation"])
+def test_gateway_failures_are_terminal_graph_updates(monkeypatch, failure_kind):
+    import src.query_service as module
+    from langgraph.pregel import Pregel
+
+    updates = []
+    original_stream = Pregel.stream
+
+    def capture(self, *args, **kwargs):
+        for update in original_stream(self, *args, **kwargs):
+            updates.extend(update)
+            yield update
+
+    def fail(*args):
+        raise RuntimeError("SECRET")
+
+    monkeypatch.setattr(Pregel, "stream", capture)
+    monkeypatch.setattr(module, "OpenCodeJevProvider", fail)
+    gateway = None if failure_kind == "factory" else SimpleNamespace(decide=(
+        fail if failure_kind == "decision" else lambda query: SimpleNamespace(request_block=float("nan"), retrieval_route="DIRECT")
+    ))
+    result = QueryService(gateway, fail, fail, fail, fail).run("original")
+    assert updates == ["gateway"]
+    assert result.status == "error" and result.route is None
+    assert result.error.startswith("gateway-")
+    assert result.total_request_ms >= result.jev_decision_ms >= 0
+
+
+@pytest.mark.parametrize("route", ["RAG", "DIRECT"])
+def test_allowlisted_gateway_error_from_downstream_stays_safe(route):
+    from src.gateway import GatewayError
+
+    def fail(*args):
+        raise GatewayError("gateway-timeout")
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, route))
+    result = QueryService(gateway, fail, fail, fail, lambda query: query).run("q")
+    assert result.status == "error" and result.error == "gateway-timeout"
