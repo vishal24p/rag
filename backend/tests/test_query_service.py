@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -6,6 +7,12 @@ import pytest
 
 from src.gateway import GatewayDecision
 from src.query_service import QueryService
+
+
+@pytest.fixture(autouse=True)
+def enable_jev_routing(monkeypatch):
+    import src.query_service as module
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_routing_enabled=True))
 
 
 @pytest.mark.parametrize("route", ["RAG", "DIRECT"])
@@ -49,9 +56,12 @@ def test_rag_preserves_retrieval_rewrite_and_original_generation_query():
 
 @pytest.mark.parametrize("chunks", [[], [{"content": "context", "chunk_id": 1, "score": 0.8}]])
 @pytest.mark.parametrize("retrieve_only", [True, False])
-def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only):
+@pytest.mark.parametrize("routing_enabled,gateway_injected", [(True, True), (False, True), (False, False)])
+def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only, routing_enabled, gateway_injected):
+    import src.query_service as module
     from langgraph.pregel import Pregel
 
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_routing_enabled=routing_enabled))
     stream = Pregel.stream
     updates = []
 
@@ -66,7 +76,10 @@ def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only
 
     monkeypatch.setattr(Pregel, "stream", capture)
     calls = []
-    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    gateway_calls = []
+    gateway = SimpleNamespace(decide=lambda query: gateway_calls.append(query) or GatewayDecision(
+        0 if routing_enabled else 1, "RAG" if routing_enabled else "DIRECT",
+    ))
     retriever = SimpleNamespace(
         retrieve=lambda query: calls.append(("retrieve", query)) or (chunks, chunks),
     )
@@ -74,16 +87,26 @@ def test_rag_steps_execute_as_langgraph_nodes(monkeypatch, chunks, retrieve_only
     def forbidden():
         raise AssertionError("generator constructed")
 
+    monkeypatch.setattr(module, "OpenCodeJevProvider", forbidden)
     generator = SimpleNamespace(
         generate=lambda query, contexts: calls.append(("generate", query, contexts)) or "answer",
     )
     service = QueryService(
-        gateway, lambda: retriever, forbidden if retrieve_only else lambda: generator,
+        gateway if gateway_injected else None,
+        lambda: retriever, forbidden if retrieve_only else lambda: generator, forbidden,
         rewriter=lambda query: calls.append(("rewrite", query)) or "rewritten",
     )
     result = service.run("original", retrieve_only=retrieve_only)
 
     assert result.status == "ok"
+    assert gateway_calls == (["original"] if routing_enabled else [])
+    assert result.route == "RAG" and not result.blocked
+    if routing_enabled:
+        assert result.block_score == 0
+        assert result.jev_decision_ms >= 0
+    else:
+        assert result.block_score is None
+        assert result.jev_decision_ms is None
     assert result.query == "original" and result.rewritten_query == "rewritten"
     assert result.rrf == result.contexts == chunks
     assert result.answer == (None if retrieve_only else "answer")

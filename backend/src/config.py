@@ -30,6 +30,13 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name, str(default)).lower()
+    if raw not in {"true", "false"}:
+        raise ValueError(f"{name} must be true or false")
+    return raw == "true"
+
+
 @dataclass(frozen=True)
 class Settings:
     db_host: str = os.getenv("DB_HOST", "localhost")
@@ -43,6 +50,7 @@ class Settings:
     embed_model: str = os.getenv("EMBED_MODEL", "nomic-embed-text-v2-moe")
     gen_model: str = os.getenv("GEN_MODEL", "minimax-m3:cloud")
 
+    jev_routing_enabled: bool = _bool_env("JEV_ROUTING_ENABLED", True)
     jev_api_key: str = os.getenv("JEV_API_KEY", "")
     jev_provider: str = os.getenv("JEV_PROVIDER", "1")
     getjevai_api_key: str = os.getenv("GETJEVAI_API_KEY", "")

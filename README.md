@@ -150,6 +150,7 @@ Set these in `backend/.env`. Existing environment variables take precedence.
 
 | Name | Default / meaning |
 |---|---|
+| `JEV_ROUTING_ENABLED` | `true`; accepts case-insensitive `true` or `false`, rejects other values |
 | `JEV_API_KEY` | Your OpenCode Zen key; empty stops requests safely |
 | `JEV_API_URL` | `https://opencode.ai/zen/v1/systemone` |
 | `JEV_MODEL` | `jev-1.13` |
@@ -159,6 +160,8 @@ Set these in `backend/.env`. Existing environment variables take precedence.
 | `JEV_RERANK_PROMPT_PATH` | `prompts/jev_reranker.md`; editable Markdown instructions, resolved relative to `backend/` unless absolute |
 
 `request_block` covers prompt injection, bypass/override attempts, hidden information or secrets, and clearly harmful/disallowed assistance. `retrieval_route` selects RAG or DIRECT using the KB scope. The gateway adapter lives in `backend/src/gateway.py`; the reranker lives in `backend/src/retrieval/reranker.py`.
+
+Set `JEV_ROUTING_ENABLED=false` to skip Jev block and route decisions and send every query through RAG, including requests Jev would block. Rewriting, retrieval, generation and retrieve-only behavior stay the same; block score and Jev decision time remain unset. Jev reranking still uses the selected provider. Restart the backend after changes.
 
 Reranking uses one System One request for up to 32 candidates from `RRF_TOP_N`. Each question includes the Markdown prompt and only its target chunk. Returned Noul probabilities in `[0, 1]` replace candidate scores; chunks are sorted descending and limited by `RERANK_TOP_N`. No local reranker model or softmax setting is required. Empty candidate lists skip the request; more than 32 candidates, an unreadable or empty prompt, and malformed responses fail safely.
 

@@ -106,6 +106,8 @@ class QueryService:
         self._graph = graph.compile()
 
     def _gateway_node(self, state: _QueryState):
+        if not settings.jev_routing_enabled:
+            return {"route": "RAG"}
         started = time.perf_counter()
         try:
             decision = (self.gateway or OpenCodeJevProvider()).decide(state["query"])
@@ -125,7 +127,7 @@ class QueryService:
     def _route(self, state: _QueryState):
         if state.get("status") == "error":
             return END
-        if state["block_score"] > settings.jev_block_threshold:
+        if state.get("block_score") is not None and state["block_score"] > settings.jev_block_threshold:
             return "blocked"
         if state["route"] == "RAG":
             return "rewrite"

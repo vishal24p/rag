@@ -94,3 +94,40 @@ def test_provider_default_and_invalid_selector():
     for selected in ("0", "3", "", "anything"):
         with pytest.raises(ValueError):
             Settings(jev_provider=selected)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, True), ("true", True), ("TRUE", True), ("TrUe", True),
+    ("false", False), ("FALSE", False), ("FaLsE", False),
+])
+def test_jev_routing_environment_setting(monkeypatch, raw, expected):
+    import importlib
+    from pathlib import Path
+    import src.config as cfg_mod
+
+    original_exists = Path.exists
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "exists", lambda path: False if path.name == ".env" else original_exists(path))
+            if raw is None:
+                patch.delenv("JEV_ROUTING_ENABLED", raising=False)
+            else:
+                patch.setenv("JEV_ROUTING_ENABLED", raw)
+            importlib.reload(cfg_mod)
+            assert cfg_mod.Settings().jev_routing_enabled is expected
+    finally:
+        importlib.reload(cfg_mod)
+
+
+@pytest.mark.parametrize("raw", ["", "0", "1", "yes", "no", "off", "on", "invalid"])
+def test_jev_routing_rejects_invalid_environment_setting(monkeypatch, raw):
+    import importlib
+    import src.config as cfg_mod
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setenv("JEV_ROUTING_ENABLED", raw)
+            with pytest.raises(ValueError, match="JEV_ROUTING_ENABLED must be true or false"):
+                importlib.reload(cfg_mod)
+    finally:
+        importlib.reload(cfg_mod)
