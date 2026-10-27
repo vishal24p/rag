@@ -75,6 +75,29 @@ def test_rewrite_executes_as_langgraph_node(monkeypatch):
     assert updates == [{"rewrite": {"rewritten_query": "rewritten"}}]
 
 
+def test_rewrite_graph_compiles_once_without_constructing_components(monkeypatch):
+    from langgraph.graph import StateGraph
+
+    compile_graph = StateGraph.compile
+    compiled = []
+
+    def compile_once(self, *args, **kwargs):
+        graph = compile_graph(self, *args, **kwargs)
+        compiled.append(graph)
+        return graph
+
+    def forbidden():
+        raise AssertionError("component constructed")
+
+    monkeypatch.setattr(StateGraph, "compile", compile_once)
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "DIRECT"))
+    service = QueryService(gateway, forbidden, forbidden, forbidden, lambda query: query)
+    assert len(compiled) == 1
+    for query in ("first", "second"):
+        assert service.run(query, retrieve_only=True).status == "ok"
+    assert len(compiled) == 1
+
+
 def test_rewrite_failure_stops_retrieval_and_is_safe(caplog):
     failure = RuntimeError("SECRET rewrite failure")
 

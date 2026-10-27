@@ -43,6 +43,12 @@ written; loosen them if your env already has working newer releases.
   `src/llm/factory.py`. Required for the embed path.
 - `llama-index` -- aggregate meta-package; installing it pulls in
   `llama-index-core` + community integrations.
+- `langgraph==1.2.12` -- QueryService compiles a graph once per service.
+  Its private TypedDict state carries the original query and rewritten query.
+  A node calls the injected rewriter and returns only the rewritten-query update;
+  edges run `START -> rewrite -> END`. Each RAG request invokes the graph with
+  fresh state. Retrieval uses the rewrite; generation keeps the original query.
+  There is no checkpointer or request memory.
 
 ### 2. Postgres / vector store driver
 
@@ -116,6 +122,7 @@ llama-index-core>=0.12
 llama-index-llms-ollama>=0.3
 llama-index-embeddings-ollama>=0.5
 llama-index>=0.12
+langgraph==1.2.12
 psycopg[binary]>=3.1
 ragas==0.2.7
 langchain-ollama>=0.2
@@ -139,6 +146,7 @@ inline in `src/llm/factory.py` and `src/evaluation/judge.py`.
 ```bash
 python -c "
 import ollama, psycopg, fastapi, uvicorn, httpx
+from langgraph.graph import StateGraph
 import llama_index.core, llama_index.llms.ollama, llama_index.embeddings.ollama
 from ragas.evaluation import evaluate
 from langchain_ollama import ChatOllama

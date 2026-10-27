@@ -8,6 +8,7 @@ llama-index-core>=0.12
 llama-index-llms-ollama>=0.3
 llama-index-embeddings-ollama>=0.5
 llama-index>=0.12
+langgraph==1.2.12
 
 # --- Postgres / vector store driver ---
 psycopg[binary]>=3.1

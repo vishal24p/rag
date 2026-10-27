@@ -4,7 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import logging
 import time
+from typing import TypedDict
 from uuid import uuid4
+
+from langgraph.graph import END, START, StateGraph
 
 from src.config import settings
 from src.gateway import GatewayDecision, GatewayError, GatewayProvider, OpenCodeJevProvider
@@ -55,6 +58,11 @@ def _rewrite(query):
     return rewrite_query(query)
 
 
+class _RewriteState(TypedDict):
+    query: str
+    rewritten_query: str
+
+
 class QueryService:
     def __init__(
         self, gateway: GatewayProvider | None = None, retriever_factory=None,
@@ -65,6 +73,14 @@ class QueryService:
         self.generator_factory = generator_factory or _generator
         self.direct_generator_factory = direct_generator_factory or _direct_generator
         self.rewriter = rewriter or _rewrite
+        graph = StateGraph(_RewriteState)
+        graph.add_node("rewrite", self._rewrite_node)
+        graph.add_edge(START, "rewrite")
+        graph.add_edge("rewrite", END)
+        self._rewrite_graph = graph.compile()
+
+    def _rewrite_node(self, state: _RewriteState):
+        return {"rewritten_query": self.rewriter(state["query"])}
 
     def run(self, query: str, *, retrieve_only: bool = False) -> QueryResult:
         started = time.perf_counter()
@@ -85,7 +101,7 @@ class QueryService:
                 result.answer = BLOCK_REFUSAL
             elif result.route == "RAG":
                 stage = "retrieval"
-                result.rewritten_query = self.rewriter(query)
+                result.rewritten_query = self._rewrite_graph.invoke({"query": query})["rewritten_query"]
                 result.rrf, result.contexts = self.retriever_factory().retrieve(result.rewritten_query)
                 if not retrieve_only:
                     stage = "generation"
