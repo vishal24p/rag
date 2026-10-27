@@ -308,7 +308,7 @@ def score_with_ragas(
                 "generator": settings.gen_model,
                 "judge_llm": settings.judge_model,
                 "evaluation_embeddings": settings.embed_model,
-                "reranker": settings.jev_api["model"] or "typesafe/jev-1.13",
+                "reranker": "BAAI/bge-reranker-base",
                 "jev_provider": settings.jev_api["name"],
             },
             "logs": logs,

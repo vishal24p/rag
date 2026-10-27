@@ -161,7 +161,7 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
         "generator": "generator",
         "judge_llm": "judge",
         "evaluation_embeddings": "embeddings",
-        "reranker": "typesafe/jev-1.13",
+        "reranker": "BAAI/bge-reranker-base",
         "jev_provider": "Get Jev AI",
     }
 
