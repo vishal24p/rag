@@ -1,4 +1,6 @@
 from types import SimpleNamespace
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 
 import pytest
 
@@ -42,6 +44,81 @@ def test_rag_preserves_retrieval_rewrite_and_original_generation_query():
     assert calls == [("retrieve", "rewritten"), ("generate", "original", chunks)]
     assert result.answer == "answer"
     assert result.rewritten_query == "rewritten"
+    assert result.query == "original"
+
+
+def test_rewrite_executes_as_langgraph_node(monkeypatch):
+    from langgraph.pregel import Pregel
+
+    invoke = Pregel.invoke
+    updates = []
+
+    def capture(self, *args, **kwargs):
+        kwargs["stream_mode"] = "updates"
+        node_updates = invoke(self, *args, **kwargs)
+        updates.extend(node_updates)
+        return {**args[0], **node_updates[0]["rewrite"]}
+
+    monkeypatch.setattr(Pregel, "invoke", capture)
+    calls = []
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=lambda query: ([], []))
+    service = QueryService(
+        gateway, lambda: retriever,
+        rewriter=lambda query: calls.append(query) or "rewritten",
+    )
+    result = service.run("original", retrieve_only=True)
+
+    assert result.status == "ok"
+    assert result.rewritten_query == "rewritten"
+    assert calls == ["original"]
+    assert updates == [{"rewrite": {"rewritten_query": "rewritten"}}]
+
+
+def test_rewrite_failure_stops_retrieval_and_is_safe(caplog):
+    failure = RuntimeError("SECRET rewrite failure")
+
+    def fail(query):
+        raise failure
+
+    def forbidden():
+        raise AssertionError("retriever constructed")
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    result = QueryService(gateway, forbidden, rewriter=fail).run("original")
+
+    assert result.error == "retrieval-error"
+    assert result.status == "error"
+    assert result.query == "original" and result.rewritten_query is None
+    assert "SECRET" not in result.answer
+    assert result.request_id in caplog.text and "stage=retrieval" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+
+
+def test_rewrite_state_is_fresh_for_repeated_and_concurrent_requests():
+    barrier = Barrier(2)
+
+    def rewrite(query):
+        if query.startswith("concurrent"):
+            barrier.wait(timeout=5)
+        return f"rewritten:{query}"
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=lambda query: ([query], [query]))
+    generator = SimpleNamespace(generate=lambda query, contexts: f"{query}|{contexts[0]}")
+    service = QueryService(gateway, lambda: retriever, lambda: generator, rewriter=rewrite)
+    queries = ["first", "second", "concurrent-one", "concurrent-two"]
+    results = [service.run(query) for query in queries[:2]]
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results.extend(executor.map(service.run, queries[2:]))
+
+    assert len({result.request_id for result in results}) == 4
+    for query, result in zip(queries, results):
+        assert result.status == "ok"
+        assert result.query == query
+        assert result.rewritten_query == f"rewritten:{query}"
+        assert result.contexts == result.rrf == [f"rewritten:{query}"]
+        assert result.answer == f"{query}|rewritten:{query}"
 
 
 @pytest.mark.parametrize("route", ["RAG", "DIRECT"])
