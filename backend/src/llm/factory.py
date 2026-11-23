@@ -1,8 +1,8 @@
-"""Single place to build Ollama clients (embeddings + LLM)."""
+"""Model clients for embeddings, generation, rewriting and evaluation."""
 from functools import lru_cache
 
 from llama_index.embeddings.ollama import OllamaEmbedding
-from llama_index.llms.ollama import Ollama
+from langchain_openai import ChatOpenAI
 
 from src.config import settings
 
@@ -24,39 +24,41 @@ def build_embed_model() -> OllamaEmbedding:
     parallel = int(os.getenv("OLLAMA_EMBED_PARALLEL", "4")) or 0
     return OllamaEmbedding(
         model_name=settings.embed_model,
-        base_url=settings.ollama_base_url,
+        base_url=settings.embed_base_url,
         keep_alive=keep_alive,
         parallel=parallel,
     )
 
 
-@lru_cache(maxsize=1)
-def build_llm() -> Ollama:
-    """Build the Ollama LLM client.
+def _chat_client(prefix: str, provider: str, base_url: str, api_key: str, model: str, **options) -> ChatOpenAI:
+    if provider != "openai_compatible":
+        raise ValueError(f"{prefix}_PROVIDER must be openai_compatible")
+    for name, value in (("BASE_URL", base_url), ("API_KEY", api_key), ("MODEL", model)):
+        if not value.strip():
+            raise ValueError(f"{prefix}_{name} is required")
+    return ChatOpenAI(base_url=base_url, api_key=api_key, model=model, **options)
 
-    ``thinking=False`` prevents llama-index's chat wrapper from passing the
-    ``think`` kwarg to the underlying ollama-py client. That kwarg was
-    silently ignored in older ollama-py versions but is now rejected
-    by ollama-py 0.6+ (it expects ``think`` inside ``options``).
-    """
-    return Ollama(
-        model=settings.gen_model,
-        base_url=settings.ollama_base_url,
-        thinking=False,
+
+@lru_cache(maxsize=1)
+def build_llm() -> ChatOpenAI:
+    return _chat_client(
+        "GEN", settings.gen_provider, settings.gen_base_url, settings.gen_api_key,
+        settings.gen_model, temperature=settings.gen_temperature, max_tokens=settings.gen_max_tokens,
     )
 
 
 @lru_cache(maxsize=1)
-def build_rewrite_llm() -> Ollama:
-    """Build the Ollama LLM client for query rewriting.
+def build_rewrite_llm() -> ChatOpenAI:
+    return _chat_client(
+        "QUERY_REWRITE", settings.query_rewrite_provider, settings.query_rewrite_base_url,
+        settings.query_rewrite_api_key, settings.query_rewrite_model,
+    )
 
-    Uses the model declared in ``settings.query_rewrite_model`` so it can
-    be A/B-tested independently of the generator model.
-    """
-    return Ollama(
-        model=settings.query_rewrite_model,
-        base_url=settings.ollama_base_url,
-        thinking=False,
+
+def build_judge_chat() -> ChatOpenAI:
+    return _chat_client(
+        "JUDGE", settings.judge_provider, settings.judge_base_url, settings.judge_api_key,
+        settings.judge_model, temperature=settings.judge_temperature,
     )
 
 

@@ -1,7 +1,7 @@
 """Centralized environment-driven config."""
 import os
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -46,9 +46,13 @@ class Settings:
     db_password: str = os.getenv("DB_PASSWORD", "")
     chunks_table: str = os.getenv("CHUNKS_TABLE", "chunks")
 
-    ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    embed_provider: str = os.getenv("EMBED_PROVIDER", "ollama")
+    embed_base_url: str = os.getenv("EMBED_BASE_URL", os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
     embed_model: str = os.getenv("EMBED_MODEL", "nomic-embed-text-v2-moe")
-    gen_model: str = os.getenv("GEN_MODEL", "minimax-m3:cloud")
+    gen_provider: str = os.getenv("GEN_PROVIDER", "openai_compatible")
+    gen_base_url: str = os.getenv("GEN_BASE_URL", "https://openrouter.ai/api/v1")
+    gen_api_key: str = field(default=os.getenv("GEN_API_KEY", ""), repr=False)
+    gen_model: str = os.getenv("GEN_MODEL", "")
 
     jev_routing_enabled: bool = _bool_env("JEV_ROUTING_ENABLED", True)
     jev_api_key: str = os.getenv("JEV_API_KEY", "")
@@ -75,15 +79,23 @@ class Settings:
     query_rewrite_enabled: bool = os.getenv("QUERY_REWRITE_ENABLED", "true").strip().lower() in {
         "1", "true", "yes", "on",
     }
-    query_rewrite_model: str = os.getenv("QUERY_REWRITE_MODEL", "minimax-m3:cloud")
+    query_rewrite_provider: str = os.getenv("QUERY_REWRITE_PROVIDER", "openai_compatible")
+    query_rewrite_base_url: str = os.getenv("QUERY_REWRITE_BASE_URL", "https://openrouter.ai/api/v1")
+    query_rewrite_api_key: str = field(default=os.getenv("QUERY_REWRITE_API_KEY", ""), repr=False)
+    query_rewrite_model: str = os.getenv("QUERY_REWRITE_MODEL", "")
 
     gen_temperature: float = float(os.getenv("GEN_TEMPERATURE", "0.2"))
     gen_max_tokens: int = _int_env("GEN_MAX_TOKENS", 400)
 
-    judge_model: str = os.getenv("JUDGE_MODEL", "glm-4.7:cloud")
+    judge_provider: str = os.getenv("JUDGE_PROVIDER", "openai_compatible")
+    judge_base_url: str = os.getenv("JUDGE_BASE_URL", "https://openrouter.ai/api/v1")
+    judge_api_key: str = field(default=os.getenv("JUDGE_API_KEY", ""), repr=False)
+    judge_model: str = os.getenv("JUDGE_MODEL", "")
     judge_temperature: float = float(os.getenv("JUDGE_TEMPERATURE", "0.0"))
 
     def __post_init__(self) -> None:
+        if self.embed_provider != "ollama":
+            raise ValueError("EMBED_PROVIDER must be ollama")
         if self.jev_provider not in ("1", "2"):
             raise ValueError("JEV_PROVIDER must be 1 (OpenCode) or 2 (Get Jev AI)")
         if not math.isfinite(self.jev_timeout_seconds) or self.jev_timeout_seconds <= 0:

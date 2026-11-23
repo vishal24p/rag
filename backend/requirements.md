@@ -8,10 +8,8 @@ guessing). The same set is pinned in `requirements.txt` for `pip install`.
 
 These are **not** Python packages and **not** installed by `requirements.txt`:
 
-- **Ollama** running locally on `http://localhost:11434`, with these models
-  pulled (`ollama pull <name>`). You said you already have these:
-  - `nomic-embed-text-v2-moe` (embeddings)
-  - the generator model declared in `GEN_MODEL`
+- **Ollama** serving the configured embedding model at `EMBED_BASE_URL`.
+- **OpenAI-compatible chat endpoints** configured separately for generation, rewriting and judging in `backend/.env`.
 - **ParadeDB** (a Postgres container) reachable on `localhost:56432` with
   the `rag` (and optionally `rag_v2`) database. The portable setup is to run
   the `paradedb/paradedb` Docker image yourself and set the matching `DB_*`
@@ -27,18 +25,15 @@ Each section groups packages by **why the pipeline needs them**, not by
 alphabetical order. Version pins reflect the floor used when the code was
 written; loosen them if your env already has working newer releases.
 
-### 1. LLM + embedding clients (Ollama talking)
+### 1. LLM + embedding clients
 
 - `ollama` -- the official Ollama Python SDK, used by the existing
-  LlamaIndex Ollama generation, rewriting and embedding integrations.
+  Ollama embedding integrations.
 - `httpx` -- the Jev gateway calls the selected OpenCode Zen or Get Jev AI endpoint.
   Configure `JEV_API_KEY`, `JEV_API_URL`, `JEV_MODEL`, `JEV_TIMEOUT_SECONDS`,
   `JEV_BLOCK_THRESHOLD` and `JEV_KB_DESCRIPTION` in `.env`.
-- `llama-index-core` -- Document / PromptTemplate / ChatMessage /
-  MessageRole / SemanticSplitterNodeParser. Used by `src/chunking/`,
-  `src/generation/generator.py`, `src/generation/prompts.py`.
-- `llama-index-llms-ollama` -- `from llama_index.llms.ollama import Ollama`
-  in `src/llm/factory.py`. Required for the generator chat path.
+- `llama-index-core` -- documents, prompt templates and semantic chunking.
+- `langchain-openai` -- `ChatOpenAI` clients for generation, rewriting and judging.
 - `llama-index-embeddings-ollama` -- `OllamaEmbedding` in
   `src/llm/factory.py`. Required for the embed path.
 - `llama-index` -- aggregate meta-package; installing it pulls in
@@ -80,8 +75,7 @@ written; loosen them if your env already has working newer releases.
   `from ragas.llms import LangchainLLMWrapper`,
   `from ragas.metrics import answer_relevancy, context_precision,
   faithfulness`. Targets `ragas==0.2.x`.
-- `langchain-ollama` -- `from langchain_ollama import ChatOllama,
-  OllamaEmbeddings` in `src/evaluation/judge.py`.
+- `langchain-ollama` -- `from langchain_ollama import OllamaEmbeddings` in `src/evaluation/judge.py`.
 - `langchain-community` -- ragas 0.2.x still imports
   `langchain_community.chat_models.vertexai`; we register a
   `sys.modules` stub, but the package itself must be importable so the
@@ -121,7 +115,7 @@ These are lower bounds, not exact pins:
 python>=3.11
 ollama>=0.3
 llama-index-core>=0.12
-llama-index-llms-ollama>=0.3
+langchain-openai>=1.0,<2
 llama-index-embeddings-ollama>=0.5
 llama-index>=0.12
 langgraph==1.2.12
@@ -136,12 +130,6 @@ httpx>=0.27
 pytest>=8.0
 ```
 
-If a `pip install -r requirements.txt` fails on one of these, loosen the
-pin to `>=` only and try again -- new Ollama-side API changes are the most
-common source of breakage (`thinking=`, `temperature` kwarg migration,
-`tools=` rejection on the small models, etc.). spot-fixes are documented
-inline in `src/llm/factory.py` and `src/evaluation/judge.py`.
-
 ---
 
 ## Sanity-check after install
@@ -151,9 +139,9 @@ python -c "
 import ollama, psycopg, fastapi, uvicorn, httpx
 from langgraph.graph import StateGraph
 from sentence_transformers import CrossEncoder
-import llama_index.core, llama_index.llms.ollama, llama_index.embeddings.ollama
+import llama_index.core, llama_index.embeddings.ollama
 from ragas.evaluation import evaluate
-from langchain_ollama import ChatOllama
+from langchain_openai import ChatOpenAI
 print('ok')
 "
 ```
@@ -164,8 +152,6 @@ likely culprits, in order:
 1. `ragas==0.2.x` <-> `langchain-community>=0.4` mismatch (the codebase
    patches it via `src/evaluation/judge.py:_install_vertexai_stub`, but
    if you upgrade either package, check the stub still installs).
-2. `ollama>=0.6` + `thinking=` kwarg pass-through handled in
-   `src/llm/factory.py:build_llm()`.
-3. `pytest-asyncio` not needed -- tests are synchronous.
+2. `pytest-asyncio` not needed -- tests are synchronous.
 
 Set `JEV_PROVIDER=1` (default) for OpenCode or `2` for Get Jev AI. Option2 uses `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` for routing, with no fallback. Reranking uses local BGE. No local Laya package or model is required.
