@@ -16,7 +16,7 @@ import logging
 import re
 import time
 
-from llama_index.core.llms import ChatMessage, MessageRole
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.config import settings
 from src.llm.factory import build_rewrite_llm
@@ -58,7 +58,7 @@ def _clean_rewritten_query(text: str) -> str:
 
 
 class QueryRewriter:
-    """Rewrite a single query via an Ollama LLM call."""
+    """Rewrite a single query via a chat model call."""
 
     def __init__(self, llm=None) -> None:
         self._llm = llm  # injected for tests
@@ -76,10 +76,8 @@ class QueryRewriter:
         t = time.perf_counter()
         try:
             llm = self._get_llm()
-            system_msg = ChatMessage(role=MessageRole.SYSTEM, content=REWRITE_SYSTEM_PROMPT)
-            user_msg = ChatMessage(role=MessageRole.USER, content=query)
-            resp = llm.chat([system_msg, user_msg])
-            rewritten = _clean_rewritten_query(str(resp))
+            resp = llm.invoke([SystemMessage(REWRITE_SYSTEM_PROMPT), HumanMessage(query)])
+            rewritten = _clean_rewritten_query(resp.text)
 
             if not rewritten:
                 log.warning(
@@ -106,7 +104,7 @@ def rewrite_query(query: str, *, rewriter: QueryRewriter | None = None) -> str:
     """Rewrite a single query. Returns the (possibly unchanged) query.
 
     Honors ``settings.query_rewrite_enabled``: when False, the original
-    query is returned without any Ollama call.
+    query is returned without a model call.
     """
     if not settings.query_rewrite_enabled:
         log.debug("query rewrite disabled via QUERY_REWRITE_ENABLED=false; passing query through")

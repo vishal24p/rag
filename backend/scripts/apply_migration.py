@@ -28,7 +28,7 @@ def probe_embedding_dim() -> int | None:
         vec = emb.embed_chunk("dimension probe")
         return len(vec)
     except Exception as exc:  # noqa: BLE001
-        print(f"[probe] could not reach Ollama at {settings.ollama_base_url}: {exc}")
+        print(f"[probe] could not reach Ollama at {settings.embed_base_url}: {exc}")
         return None
 
 

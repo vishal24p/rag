@@ -1,14 +1,10 @@
-"""LLM-based answer generator using Ollama.
-
-Uses two message roles (system + user) via LlamaIndex's chat API. Falls back
-to a single prompt if the underlying Ollama model does not support chat.
-"""
+"""Generate grounded answers from retrieved passages."""
 from __future__ import annotations
 
 import logging
 import time
 
-from llama_index.core.llms import ChatMessage, MessageRole
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.config import settings
 from src.generation.prompts import QA_TEMPLATE, SYSTEM_PROMPT, format_context
@@ -36,26 +32,8 @@ class Generator:
         user_msg = QA_TEMPLATE.format(context=context_block, query=query)
         log.info("generation start model=%s contexts=%d", settings.gen_model, len(chunks))
 
-        system_msg = ChatMessage(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT)
-        user_chat = ChatMessage(role=MessageRole.USER, content=user_msg)
-
         t = time.perf_counter()
-        try:
-            chat_resp = self.llm.chat([system_msg, user_chat])
-            text = str(chat_resp)
-            log.info("llm chat OK words=%d (%.1f ms)",
-                     len(text.split()), (time.perf_counter() - t) * 1000.0)
-            return text
-        except Exception:
-            log.warning("llm chat failed, fallback complete()", exc_info=True)
-            t = time.perf_counter()
-            full_prompt = f"{SYSTEM_PROMPT}\n\n{user_msg}"
-            log.debug("complete prompt chars=%d", len(full_prompt))
-            text = str(self.llm.complete(
-                full_prompt,
-                temperature=settings.gen_temperature,
-                max_tokens=settings.gen_max_tokens,
-            ))
-            log.info("llm complete OK words=%d (%.1f ms)",
-                     len(text.split()), (time.perf_counter() - t) * 1000.0)
-            return text
+        answer = self.llm.invoke([SystemMessage(SYSTEM_PROMPT), HumanMessage(user_msg)]).text
+        log.info("llm chat OK words=%d (%.1f ms)",
+                 len(answer.split()), (time.perf_counter() - t) * 1000.0)
+        return answer

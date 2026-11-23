@@ -15,12 +15,7 @@ import logging
 import pytest
 
 
-class _FakeChatResp:
-    def __init__(self, text: str) -> None:
-        self.text = text
-
-    def __str__(self) -> str:
-        return self.text
+from langchain_core.messages import AIMessage
 
 
 class _FakeLLM:
@@ -28,17 +23,16 @@ class _FakeLLM:
         self.response = response
         self.calls: list[list] = []
 
-    def chat(self, messages):
+    def invoke(self, messages):
         self.calls.append(messages)
         if isinstance(self.response, Exception):
             raise self.response
-        return _FakeChatResp(self.response)
+        return AIMessage(content=self.response)
 
 
 def _reload_module(monkeypatch, *, enabled: bool):
     """Reload src.query_rewrite so QUERY_REWRITE_ENABLED env flips take effect."""
     monkeypatch.setenv("QUERY_REWRITE_ENABLED", "true" if enabled else "false")
-    monkeypatch.setenv("QUERY_REWRITE_MODEL", "minimax-m3:cloud")
 
     import src.config as cfg_mod
     importlib.reload(cfg_mod)

@@ -1,6 +1,6 @@
 # RAG over Kubernetes Docs
 
-Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; Ollama generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
+Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; the configured OpenAI-compatible chat model generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
 
 ## Stack
 
@@ -11,7 +11,7 @@ Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or 
 | Semantic Chunker | LlamaIndex `SemanticSplitterNodeParser` |
 | Hybrid Fusion | RRF (Reciprocal Rank Fusion, k=60) |
 | Reranker | Jev Noul relevance scores through OpenCode Zen or Get Jev AI |
-| Generator | `minimax-m3:cloud` via Ollama (served by Ollama locally; the `:cloud` tag is just the model name) |
+| Generator | LangChain `ChatOpenAI` with the configured generation endpoint |
 | Request Gateway | Jev through OpenCode Zen or Get Jev AI: `request_block` + `retrieval_route` in one request |
 | Eval | RAGAS (faithfulness, answer relevancy, context precision) |
 | API | FastAPI |
@@ -27,13 +27,13 @@ The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked,
 
 ### Current â€” Jev gateway
 
-Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached Ollama client with its own prompt. QueryService compiles one stateless LangGraph per service: gateway selects blocked refusal, DIRECT generation, or RAG rewrite/retrieval/generation. Gateway failures terminate safely. Retrieve-only requests stop after RAG retrieval or immediately after a DIRECT decision. Each request streams fresh state into its existing QueryResult, preserving partial results, safe errors, request IDs and timings; there is no checkpointing or conversation memory.
+Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached generation client with its own prompt. QueryService compiles one stateless LangGraph per service: gateway selects blocked refusal, DIRECT generation, or RAG rewrite/retrieval/generation. Gateway failures terminate safely. Retrieve-only requests stop after RAG retrieval or immediately after a DIRECT decision. Each request streams fresh state into its existing QueryResult, preserving partial results, safe errors, request IDs and timings; there is no checkpointing or conversation memory.
 
 ```text
 React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retrieval_route)
         â”œâ”€ blocked â†’ safe refusal
         â”œâ”€ RAG â†’ rewrite â†’ Dense + BM25 â†’ RRF â†’ Jev rerank â†’ RAG generator
-        â””â”€ DIRECT â†’ same Ollama client + direct prompt
+        â””â”€ DIRECT â†’ same generation client + direct prompt
 ```
 
 Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, a separate reranking request sends the rewritten query as shared state and retrieved candidate chunk text in one Noul relevance question per chunk. These chunks leave the local backend for the selected Jev provider. The generator then receives the highest-scoring chunks.
@@ -98,10 +98,8 @@ The current version replaces the local cross-encoder with Jev reranking. Hybrid 
   - Install Python packages with `pip install -r backend/requirements.txt` from the repository root. See
     [`requirements.md`](backend/requirements.md) for the package inventory and
     non-Python prerequisites.
-- **Ollama** running on `http://localhost:11434`, with these models pulled:
-  - `ollama pull nomic-embed-text-v2-moe` (embeddings)
-  - `ollama pull minimax-m3:cloud` (generator)
-  - `ollama pull glm-4.7:cloud` (RAGAS judge; only needed for evaluation)
+- **Ollama embeddings** use `EMBED_PROVIDER=ollama`, `EMBED_BASE_URL` and `EMBED_MODEL` for ingestion, retrieval and evaluation. Pull the configured model with `ollama pull nomic-embed-text-v2-moe` when using the default. Keeping the existing embedding model preserves indexed vectors.
+- **Chat models** use three independent groups in `backend/.env`. Set `GEN_*` for RAG and direct answers, `QUERY_REWRITE_*` for retrieval query rewriting, and `JUDGE_*` for RAGAS evaluation. Each group has `PROVIDER=openai_compatible`, `BASE_URL` (defaults to `https://openrouter.ai/api/v1`), `API_KEY` and `MODEL`. Supply the key and model ID accepted by each endpoint. For OpenRouter, use the OpenRouter model ID. Set `QUERY_REWRITE_ENABLED=false` to skip rewriting.
 - **ParadeDB** (Postgres with the `vector` and `pg_search` extensions), listening
   on the port set in `.env` (default `56432`). Stand up ParadeDB yourself
   (Docker image `paradedb/paradedb`) and ensure the extensions are available.
