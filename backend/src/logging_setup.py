@@ -52,6 +52,15 @@ def _level_from_env() -> int:
     return logging.getLevelNamesMapping().get(raw, logging.INFO)
 
 
+def _file_logging_enabled() -> bool:
+    raw = os.getenv("LOG_TO_FILE", "true").strip().lower()
+    if raw in {"0", "false", "no", "off"}:
+        return False
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    raise ValueError("LOG_TO_FILE must be true or false")
+
+
 @lru_cache(maxsize=1)
 def setup_logging() -> logging.Logger:
     """Configure the root logger once. Returns the root logger."""
@@ -59,6 +68,7 @@ def setup_logging() -> logging.Logger:
     if getattr(root, "_rag_configured", False):
         return root
 
+    file_logging = _file_logging_enabled()
     root.setLevel(_level_from_env())
 
     for h in list(root.handlers):
@@ -70,15 +80,20 @@ def setup_logging() -> logging.Logger:
     handler.setLevel(root.level)
     root.addHandler(handler)
 
-    file_handler = logging.FileHandler(LOG_FILE, mode="a", encoding="utf-8")
-    file_handler.setFormatter(formatter)
-    file_handler.setLevel(root.level)
-    root.addHandler(file_handler)
-    # Uvicorn's own console handlers stop propagation to the root logger.
-    for name in ("uvicorn", "uvicorn.access"):
-        logger = logging.getLogger(name)
-        if not logger.propagate:
-            logger.addHandler(file_handler)
+    if file_logging:
+        try:
+            file_handler = logging.FileHandler(LOG_FILE, mode="a", encoding="utf-8")
+        except OSError:
+            root.warning("file logging disabled; could not open %s", LOG_FILE)
+        else:
+            file_handler.setFormatter(formatter)
+            file_handler.setLevel(root.level)
+            root.addHandler(file_handler)
+            # Uvicorn's own console handlers stop propagation to the root logger.
+            for name in ("uvicorn", "uvicorn.access"):
+                logger = logging.getLogger(name)
+                if not logger.propagate:
+                    logger.addHandler(file_handler)
     logging.captureWarnings(True)
 
     for name in _NOISY_LOGGERS:

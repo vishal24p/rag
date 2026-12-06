@@ -4,6 +4,10 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
+from src import logging_setup
+
 
 def test_stdout_preserves_tracebacks_but_masks_configured_credentials(tmp_path):
     credentials = {
@@ -85,3 +89,53 @@ warnings.warn("library diagnostic", RuntimeWarning)
             assert value not in content
             assert value not in result.stdout
             assert value not in result.stderr
+
+
+def test_stdout_only_when_log_to_file_disabled(tmp_path):
+    log_path = tmp_path / "backend.log"
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import logging
+import os
+from pathlib import Path
+import sys
+from src import logging_setup
+logging_setup.LOG_FILE = Path(sys.argv[1])
+logging_setup.setup_logging()
+logging.getLogger("src.stdout_test").info("container log key=%s", os.environ["JEV_API_KEY"])
+""", str(log_path)],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "LOG_TO_FILE": "false", "JEV_API_KEY": "jev-secret-123"},
+        capture_output=True, text=True, check=True,
+    )
+    assert "container log key=[REDACTED]" in result.stdout
+    assert "jev-secret-123" not in result.stdout
+    assert "jev-secret-123" not in result.stderr
+    assert not log_path.exists()
+
+
+def test_invalid_log_to_file_raises_value_error(monkeypatch):
+    monkeypatch.setenv("LOG_TO_FILE", "maybe")
+    with pytest.raises(ValueError, match="LOG_TO_FILE must be true or false"):
+        logging_setup._file_logging_enabled()
+
+
+def test_file_logging_oserror_falls_back_to_stdout(tmp_path):
+    missing_log = tmp_path / "missing_dir" / "backend.log"
+    result = subprocess.run(
+        [sys.executable, "-c", """
+import logging
+from pathlib import Path
+import sys
+from src import logging_setup
+logging_setup.LOG_FILE = Path(sys.argv[1])
+logging_setup.setup_logging()
+logging.getLogger("src.fallback_test").info("still logging to stdout")
+""", str(missing_log)],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "LOG_TO_FILE": "true"},
+        capture_output=True, text=True, check=True,
+    )
+    assert "file logging disabled; could not open" in result.stdout
+    assert "still logging to stdout" in result.stdout
+    assert not missing_log.exists()
