@@ -5,7 +5,6 @@ import logging
 import math
 
 from src.config import settings
-from src.gateway import GatewayError
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +35,7 @@ class BGEReranker:
         except Exception:
             # Model exceptions may contain private query or chunk text.
             log.error("BGE reranking failed")
-            raise GatewayError("gateway-invalid-response") from None
+            raise RuntimeError("reranker-error") from None
 
         scored.sort(key=lambda candidate: candidate["score"], reverse=True)
         keep = settings.rerank_top_n if top_n is None else top_n

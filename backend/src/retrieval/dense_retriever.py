@@ -43,7 +43,7 @@ class DenseRetriever:
                   len(query_embedding), len(query_embedding), top_k)
 
         t = time.perf_counter()
-        with connect(self.connection_string) as conn:
+        with connect(self.connection_string, connect_timeout=settings.db_connect_timeout) as conn:
             with conn.cursor() as cur:
                 cur.execute(sql, (query_embedding, query_embedding, top_k))
                 rows = cur.fetchall()

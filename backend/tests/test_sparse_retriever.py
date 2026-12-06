@@ -88,3 +88,21 @@ def test_sparse_retriever_preserves_plain_hyphenated_terms():
 
     _, params = executed
     assert params == ("kube-proxy pod networking", 2)
+
+
+def test_sparse_retriever_passes_connect_timeout():
+    captured: dict = {}
+
+    def fake_connect(*args, **kwargs):
+        captured["kwargs"] = kwargs
+        return FakeConn([])
+
+    import src.retrieval.sparse_retriever as mod
+    original = mod.connect
+    mod.connect = fake_connect
+    try:
+        mod.SparseRetriever("postgresql://x").retrieve("q", top_k=1)
+    finally:
+        mod.connect = original
+
+    assert captured["kwargs"]["connect_timeout"] == 5

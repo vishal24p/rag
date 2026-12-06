@@ -131,3 +131,32 @@ def test_jev_routing_rejects_invalid_environment_setting(monkeypatch, raw):
                 importlib.reload(cfg_mod)
     finally:
         importlib.reload(cfg_mod)
+
+
+def test_db_connect_timeout_configurable_and_rejects_nonpositive(monkeypatch):
+    import importlib
+    from pathlib import Path
+    import src.config as cfg_mod
+
+    original_exists = Path.exists
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "exists", lambda path: False if path.name == ".env" else original_exists(path))
+            patch.delenv("DB_CONNECT_TIMEOUT", raising=False)
+            importlib.reload(cfg_mod)
+            assert cfg_mod.Settings().db_connect_timeout == 5
+
+            patch.setenv("DB_CONNECT_TIMEOUT", "12")
+            importlib.reload(cfg_mod)
+            assert cfg_mod.Settings().db_connect_timeout == 12
+
+            for invalid in ("0", "-1"):
+                patch.setenv("DB_CONNECT_TIMEOUT", invalid)
+                with pytest.raises(ValueError, match="DB_CONNECT_TIMEOUT must be positive"):
+                    importlib.reload(cfg_mod)
+    finally:
+        importlib.reload(cfg_mod)
+
+    for invalid_int in (0, -1):
+        with pytest.raises(ValueError, match="DB_CONNECT_TIMEOUT must be positive"):
+            cfg_mod.Settings(db_connect_timeout=invalid_int)

@@ -145,8 +145,8 @@ def query(
     if result.status == "blocked":
         response.status_code = 403
     elif result.status == "error":
-        response.status_code = 503 if (result.error or "").startswith("gateway-") else 500
-    safe_errors = SAFE_GATEWAY_ERRORS | {"gateway-error", "retrieval-error", "generation-error"}
+        response.status_code = 503 if ((result.error or "").startswith("gateway-") or result.error == "database-error") else 500
+    safe_errors = SAFE_GATEWAY_ERRORS | {"gateway-error", "database-error", "retrieval-error", "generation-error"}
     error = (
         result.error if result.error in safe_errors
         else "request-error" if result.error else None

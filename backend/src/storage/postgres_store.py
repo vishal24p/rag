@@ -13,6 +13,8 @@ import re
 from psycopg import connect
 from psycopg.types.json import Jsonb
 
+from src.config import settings
+
 
 _SAFE_TABLE_NAME = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 
@@ -50,7 +52,7 @@ class PostgresStore:
         embedding: list[float],
     ) -> int:
         """Insert one chunk and return its row id."""
-        with connect(self.connection_string) as conn:
+        with connect(self.connection_string, connect_timeout=settings.db_connect_timeout) as conn:
             with conn.cursor() as cur:
                 row_id = self._insert_one_cursor(
                     cur, document_id, chunk_index, content, embedding
@@ -76,7 +78,7 @@ class PostgresStore:
 
         rows: list[int] = []
         placeholder_block_one = "(%s, %s, %s, %s)"
-        with connect(self.connection_string) as conn:
+        with connect(self.connection_string, connect_timeout=settings.db_connect_timeout) as conn:
             with conn.cursor() as cur:
                 start = 0
                 n = len(items)
@@ -108,7 +110,7 @@ class PostgresStore:
         return rows
 
     def count(self) -> int:
-        with connect(self.connection_string) as conn:
+        with connect(self.connection_string, connect_timeout=settings.db_connect_timeout) as conn:
             with conn.cursor() as cur:
                 cur.execute(f"SELECT COUNT(*) FROM {self.table}")
                 return cur.fetchone()[0]

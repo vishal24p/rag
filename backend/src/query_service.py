@@ -9,6 +9,7 @@ from typing import TypedDict
 from uuid import uuid4
 
 from langgraph.graph import END, START, StateGraph
+import psycopg
 
 from src.config import settings
 from src.gateway import GatewayDecision, GatewayError, GatewayProvider, OpenCodeJevProvider
@@ -206,11 +207,17 @@ class QueryService:
         except Exception as exc:
             log.exception("request failed request_id=%s stage=%s", result.request_id, stage)
             result.status = "error"
-            result.error = (
-                str(exc)
-                if isinstance(exc, GatewayError) and str(exc) in SAFE_GATEWAY_ERRORS
-                else f"{stage}-error"
-            )
+            if isinstance(exc, GatewayError) and str(exc) in SAFE_GATEWAY_ERRORS:
+                result.error = str(exc)
+            elif isinstance(exc, psycopg.Error):
+                result.error = "database-error"
+                log.error(
+                    "database request failed request_id=%s stage=%s host=%s port=%s db=%s table=%s",
+                    result.request_id, stage, settings.db_host, settings.db_port,
+                    settings.db_name, settings.chunks_table,
+                )
+            else:
+                result.error = f"{stage}-error"
             result.answer = "The request could not be processed. Please try again later."
         finally:
             result.total_request_ms = (time.perf_counter() - started) * 1000

@@ -44,6 +44,7 @@ class Settings:
     db_name: str = os.getenv("DB_NAME", "rag")
     db_user: str = os.getenv("DB_USER", "rag")
     db_password: str = os.getenv("DB_PASSWORD", "")
+    db_connect_timeout: int = _int_env("DB_CONNECT_TIMEOUT", 5)
     chunks_table: str = os.getenv("CHUNKS_TABLE", "chunks")
 
     embed_provider: str = os.getenv("EMBED_PROVIDER", "ollama")
@@ -94,6 +95,8 @@ class Settings:
     judge_temperature: float = float(os.getenv("JUDGE_TEMPERATURE", "0.0"))
 
     def __post_init__(self) -> None:
+        if self.db_connect_timeout <= 0:
+            raise ValueError("DB_CONNECT_TIMEOUT must be positive")
         if self.embed_provider != "ollama":
             raise ValueError("EMBED_PROVIDER must be ollama")
         if self.jev_provider not in ("1", "2"):

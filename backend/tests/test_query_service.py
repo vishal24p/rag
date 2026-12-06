@@ -434,3 +434,58 @@ def test_exactly_one_final_metrics_log_for_every_outcome(caplog, outcome):
     assert result.request_id in records[0].message
     assert f"status={result.status}" in records[0].message
     assert result.total_request_ms >= result.jev_decision_ms >= 0
+
+
+def test_database_error_returns_safe_database_error_and_logs_target_without_password(monkeypatch, caplog):
+    import logging
+    import psycopg
+    import src.query_service as module
+
+    monkeypatch.setattr(
+        module,
+        "settings",
+        replace(
+            module.settings,
+            db_host="db.internal",
+            db_port=5433,
+            db_name="ragdb",
+            chunks_table="chunks_v2",
+            db_password="super-secret-db-password",
+        ),
+    )
+
+    def fail_retrieve(query):
+        raise psycopg.OperationalError("connection refused")
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=fail_retrieve)
+    with caplog.at_level(logging.ERROR, logger="src.query_service"):
+        result = QueryService(
+            gateway, lambda: retriever, rewriter=lambda query: query,
+        ).run("original")
+
+    assert result.status == "error"
+    assert result.error == "database-error"
+    assert "connection refused" not in result.answer
+    assert "super-secret-db-password" not in result.answer
+    assert result.request_id in caplog.text
+    assert "host=db.internal" in caplog.text
+    assert "port=5433" in caplog.text
+    assert "db=ragdb" in caplog.text
+    assert "table=chunks_v2" in caplog.text
+    assert "super-secret-db-password" not in caplog.text
+
+
+def test_bge_reranker_error_becomes_retrieval_error_not_gateway():
+    def fail_retrieve(query):
+        raise RuntimeError("reranker-error")
+
+    gateway = SimpleNamespace(decide=lambda query: GatewayDecision(0, "RAG"))
+    retriever = SimpleNamespace(retrieve=fail_retrieve)
+    result = QueryService(
+        gateway, lambda: retriever, rewriter=lambda query: query,
+    ).run("original")
+
+    assert result.status == "error"
+    assert result.error == "retrieval-error"
+    assert not result.error.startswith("gateway-")

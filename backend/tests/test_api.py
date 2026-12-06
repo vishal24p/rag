@@ -48,6 +48,7 @@ def test_invalid_query_never_calls_pipeline(client, body):
     ("ok", "DIRECT", None, 200),
     ("blocked", "RAG", None, 403),
     ("error", None, "gateway-timeout", 503),
+    ("error", "RAG", "database-error", 503),
     ("error", "RAG", "retrieval-error", 500),
     ("error", "DIRECT", "generation-error", 500),
 ])
@@ -59,6 +60,7 @@ def test_status_and_sources(client, status, route, error, code):
     assert response.status_code == code
     assert response.json()["contexts"] == []
     assert response.json()["status"] == status
+    assert response.json()["error"] == error
 
 
 def test_health_never_calls_pipeline(client):

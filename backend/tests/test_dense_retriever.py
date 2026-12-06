@@ -78,3 +78,22 @@ def test_dense_retriever_uniform_shape_and_cosine():
     sql, params = cap["c"]._cursor.executed
     assert "<=>" in sql
     assert params == ([0.1], [0.1], 3)
+
+
+def test_dense_retriever_passes_connect_timeout():
+    captured: dict = {}
+
+    def fake_connect(*args, **kwargs):
+        captured["kwargs"] = kwargs
+        return FakeConn([])
+
+    import src.retrieval.dense_retriever as mod
+    original = mod.connect
+    mod.connect = fake_connect
+    try:
+        retriever = mod.DenseRetriever("postgresql://x", embedder=FakeEmbedder([0.1]))
+        retriever.retrieve("q", top_k=1)
+    finally:
+        mod.connect = original
+
+    assert captured["kwargs"]["connect_timeout"] == 5

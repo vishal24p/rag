@@ -76,13 +76,12 @@ def test_reranker_keeps_tie_order_and_duplicate_ids(encoder, top_n, expected):
 
 @pytest.mark.parametrize("phase", ["load", "inference"])
 def test_reranker_model_failures_are_sanitized(encoder, caplog, phase):
-    from src.gateway import GatewayError
     from src.retrieval.reranker import BGEReranker
 
     constructor, model = encoder
     target = constructor if phase == "load" else model.predict
     target.side_effect = RuntimeError("private query private chunk secret")
-    with pytest.raises(GatewayError, match="^gateway-invalid-response$") as error:
+    with pytest.raises(RuntimeError, match="^reranker-error$") as error:
         BGEReranker().rerank("private query", [_hit(1, "private chunk")])
     assert error.value.__suppress_context__
     assert "private" not in str(error.value) + caplog.text
@@ -92,14 +91,14 @@ def test_reranker_model_failures_are_sanitized(encoder, caplog, phase):
 
 @pytest.mark.parametrize("scores", [[], [1, 2], [float("nan")], [float("inf")], [None], [[1, 2]]])
 def test_reranker_invalid_scores_fail_safely(encoder, caplog, scores):
-    from src.gateway import GatewayError
     from src.retrieval.reranker import BGEReranker
 
     _, model = encoder
     model.predict.return_value = scores
-    with pytest.raises(GatewayError, match="^gateway-invalid-response$"):
+    with pytest.raises(RuntimeError, match="^reranker-error$") as error:
         BGEReranker().rerank("private query", [_hit(1, "private chunk")])
-    assert "private" not in caplog.text
+    assert error.value.__suppress_context__
+    assert "private" not in str(error.value) + caplog.text
 
 
 def test_reranked_retriever_defaults_to_bge_and_preserves_injection():
