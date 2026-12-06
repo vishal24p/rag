@@ -160,3 +160,63 @@ def test_db_connect_timeout_configurable_and_rejects_nonpositive(monkeypatch):
     for invalid_int in (0, -1):
         with pytest.raises(ValueError, match="DB_CONNECT_TIMEOUT must be positive"):
             cfg_mod.Settings(db_connect_timeout=invalid_int)
+
+
+@pytest.mark.parametrize("field_name,env_name", [
+    ("db_host", "DB_HOST"),
+    ("db_name", "DB_NAME"),
+    ("db_user", "DB_USER"),
+    ("chunks_table", "CHUNKS_TABLE"),
+])
+@pytest.mark.parametrize("blank_value", ["", "   "])
+def test_validate_db_config_rejects_empty_required_settings(field_name, env_name, blank_value):
+    from src.config import Settings, validate_db_config
+
+    kwargs = {
+        "db_host": "localhost",
+        "db_name": "rag",
+        "db_user": "rag",
+        "db_password": "super-secret-password",
+        "chunks_table": "chunks",
+    }
+    kwargs[field_name] = blank_value
+    cfg = Settings(**kwargs)
+
+    with pytest.raises(ValueError, match=env_name) as exc_info:
+        validate_db_config(cfg)
+    assert "super-secret-password" not in str(exc_info.value)
+
+
+@pytest.mark.parametrize("bad_table", [
+    "chunks; DROP TABLE chunks",
+    "1chunks",
+    "public.chunks",
+    "chunks-v2",
+    " chunks",
+    "chunks ",
+])
+def test_validate_db_config_rejects_unsafe_chunks_table(bad_table):
+    from src.config import Settings, validate_db_config
+
+    cfg = Settings(
+        db_host="localhost",
+        db_name="rag",
+        db_user="rag",
+        db_password="super-secret-password",
+        chunks_table=bad_table,
+    )
+    with pytest.raises(ValueError, match="Invalid CHUNKS_TABLE"):
+        validate_db_config(cfg)
+
+
+def test_validate_db_config_accepts_valid_settings():
+    from src.config import Settings, validate_db_config
+
+    cfg = Settings(
+        db_host="postgres",
+        db_name="rag_db",
+        db_user="rag_user",
+        db_password="",
+        chunks_table="chunks_v2",
+    )
+    assert validate_db_config(cfg) is cfg

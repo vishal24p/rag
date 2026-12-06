@@ -1,6 +1,7 @@
 """Centralized environment-driven config."""
-import os
 import math
+import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -120,6 +121,25 @@ class Settings:
             f"postgresql://{self.db_user}:{self.db_password}"
             f"@{self.db_host}:{self.db_port}/{self.db_name}"
         )
+
+
+_SAFE_TABLE_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+
+
+def validate_db_config(cfg: Settings | None = None) -> Settings:
+    """Validate required database settings and safe table identifier."""
+    target = cfg if cfg is not None else settings
+    for env_name, value in (
+        ("DB_HOST", target.db_host),
+        ("DB_NAME", target.db_name),
+        ("DB_USER", target.db_user),
+        ("CHUNKS_TABLE", target.chunks_table),
+    ):
+        if not value.strip():
+            raise ValueError(f"Missing required database setting: {env_name}")
+    if not _SAFE_TABLE_RE.match(target.chunks_table):
+        raise ValueError(f"Invalid CHUNKS_TABLE: {target.chunks_table!r}")
+    return target
 
 
 settings = Settings()

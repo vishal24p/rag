@@ -1,16 +1,20 @@
 """Thin HTTP adapter for the existing stateless query service."""
 from functools import wraps
+import logging
 from threading import Lock
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Response
+import psycopg
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
+from src.config import validate_db_config
 from src.logging_setup import setup_logging
 from src.query_service import QueryService, SAFE_GATEWAY_ERRORS
 
 setup_logging()
+log = logging.getLogger(__name__)
 app = FastAPI(title="Jev RAG API")
 
 
@@ -134,6 +138,41 @@ def evaluate(
 @app.get("/api/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/ready")
+def ready(response: Response) -> dict[str, str]:
+    try:
+        cfg = validate_db_config()
+    except ValueError as exc:
+        log.warning("readiness failed: %s", exc)
+        response.status_code = 503
+        return {"status": "unavailable", "error": "database-not-configured"}
+
+    try:
+        with psycopg.connect(cfg.db_url, connect_timeout=cfg.db_connect_timeout) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT 1")
+                cur.execute("SELECT to_regclass(%s)", (cfg.chunks_table,))
+                row = cur.fetchone()
+    except psycopg.Error as exc:
+        log.warning(
+            "readiness failed: database error host=%s port=%s db=%s table=%s error=%s",
+            cfg.db_host,
+            cfg.db_port,
+            cfg.db_name,
+            cfg.chunks_table,
+            type(exc).__name__,
+        )
+        response.status_code = 503
+        return {"status": "unavailable", "error": "database-unavailable"}
+
+    if not row or row[0] is None:
+        log.warning("readiness failed: missing table=%s", cfg.chunks_table)
+        response.status_code = 503
+        return {"status": "unavailable", "error": "database-not-migrated"}
+
+    return {"status": "ready", "database": "ok", "table": cfg.chunks_table}
 
 
 @app.post("/api/query", response_model=QueryResponse)

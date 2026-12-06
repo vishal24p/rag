@@ -161,3 +161,182 @@ def test_serialized_retriever_prevents_concurrent_lazy_model_loads():
     with ThreadPoolExecutor(max_workers=6) as workers:
         list(workers.map(retriever.retrieve, ["q"] * 6))
     assert loads == [1]
+
+
+def test_ready_returns_200_when_db_reachable_and_table_exists(client, monkeypatch):
+    import psycopg
+    import src.config as cfg_mod
+
+    api, _, _ = client
+    monkeypatch.setattr(
+        cfg_mod,
+        "settings",
+        cfg_mod.Settings(
+            db_host="db.internal",
+            db_name="rag",
+            db_user="rag",
+            db_password="secret_pw",
+            db_connect_timeout=7,
+            chunks_table="chunks_v2",
+        ),
+    )
+
+    executed = []
+    connect_calls = []
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            executed.append((sql, params))
+
+        def fetchone(self):
+            return ("chunks_v2",)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def fake_connect(dsn, **kwargs):
+        connect_calls.append((dsn, kwargs))
+        return FakeConnection()
+
+    monkeypatch.setattr(psycopg, "connect", fake_connect)
+
+    response = api.get("/api/ready")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ready", "database": "ok", "table": "chunks_v2"}
+    assert len(connect_calls) == 1
+    assert connect_calls[0][1].get("connect_timeout") == 7
+    assert executed == [
+        ("SELECT 1", None),
+        ("SELECT to_regclass(%s)", ("chunks_v2",)),
+    ]
+
+
+def test_ready_returns_503_when_db_not_configured(client, monkeypatch):
+    import psycopg
+    import src.config as cfg_mod
+
+    api, _, _ = client
+    monkeypatch.setattr(
+        cfg_mod,
+        "settings",
+        cfg_mod.Settings(
+            db_host="",
+            db_name="rag",
+            db_user="rag",
+            db_password="secret_pw",
+            chunks_table="chunks",
+        ),
+    )
+    monkeypatch.setattr(
+        psycopg,
+        "connect",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("connect should not be called")),
+    )
+
+    response = api.get("/api/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "error": "database-not-configured"}
+    assert "secret_pw" not in response.text
+
+
+def test_ready_returns_503_when_db_unavailable_and_hides_password(client, monkeypatch):
+    import psycopg
+    import src.config as cfg_mod
+
+    api, _, _ = client
+    monkeypatch.setattr(
+        cfg_mod,
+        "settings",
+        cfg_mod.Settings(
+            db_host="localhost",
+            db_name="rag",
+            db_user="rag",
+            db_password="secret_pw",
+            chunks_table="chunks",
+        ),
+    )
+
+    def fail_connect(*args, **kwargs):
+        raise psycopg.OperationalError("connection failed for secret_pw")
+
+    monkeypatch.setattr(psycopg, "connect", fail_connect)
+
+    response = api.get("/api/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "error": "database-unavailable"}
+    assert "secret_pw" not in response.text
+
+
+def test_ready_returns_503_when_table_missing(client, monkeypatch):
+    import psycopg
+    import src.config as cfg_mod
+
+    api, _, _ = client
+    monkeypatch.setattr(
+        cfg_mod,
+        "settings",
+        cfg_mod.Settings(
+            db_host="localhost",
+            db_name="rag",
+            db_user="rag",
+            db_password="secret_pw",
+            chunks_table="chunks",
+        ),
+    )
+
+    class FakeCursor:
+        def execute(self, sql, params=None):
+            pass
+
+        def fetchone(self):
+            return (None,)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    class FakeConnection:
+        def cursor(self):
+            return FakeCursor()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr(psycopg, "connect", lambda *args, **kwargs: FakeConnection())
+
+    response = api.get("/api/ready")
+    assert response.status_code == 503
+    assert response.json() == {"status": "unavailable", "error": "database-not-migrated"}
+
+
+def test_health_does_not_touch_database(client, monkeypatch):
+    import psycopg
+
+    api, calls, _ = client
+    monkeypatch.setattr(
+        psycopg,
+        "connect",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("health must not call DB")),
+    )
+    response = api.get("/api/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+    assert calls == []
