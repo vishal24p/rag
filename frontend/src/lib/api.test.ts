@@ -59,9 +59,18 @@ try {
     globalThis.fetch = async () => Response.json(body);
     await assert.rejects(sendQuery("question", signal()), /invalid response/);
   }
-  for (const status of [201, 401, 404, 429, 502]) {
+  for (const status of [201, 401, 404, 429]) {
     globalThis.fetch = async () => Response.json(response, { status });
     await assert.rejects(sendQuery("question", signal()), /invalid response/);
+  }
+  for (const status of [502, 504]) {
+    for (const body of [
+      Response.json(response, { status }),
+      new Response(`<html>${status} Bad Gateway</html>`, { status, headers: { "content-type": "text/html" } }),
+    ]) {
+      globalThis.fetch = async () => body;
+      await assert.rejects(sendQuery("question", signal()), /Backend service unavailable/);
+    }
   }
   for (const [status, body] of [
     [403, { ...response, status: "blocked", blocked: false, contexts: [] }],

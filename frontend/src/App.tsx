@@ -56,6 +56,16 @@ type ChatMessage = {
 type Thread = { id: string; title: string; messages: ChatMessage[] };
 const initialThreads: Thread[] = [{ id: "welcome", title: "New conversation", messages: [] }];
 type PendingRequest = { threadId: string; messageId: string; controller: AbortController };
+function errorHeading(code?: string | null): string {
+  if (!code) return "Request failed";
+  if (code.startsWith("gateway-")) return "Gateway unavailable";
+  const labels: Record<string, string> = {
+    "database-error": "Database unavailable",
+    "retrieval-error": "Retrieval failed",
+    "generation-error": "Generation failed",
+  };
+  return labels[code] ?? "Request failed";
+}
 function ChatApp() {
   const { setOpenMobile } = useSidebar();
   const [dark, setDark] = useState(() =>
@@ -374,7 +384,7 @@ function ChatApp() {
                               />
                             </div>
                             <div className="assistant-body">
-                              {(message.error || message.result?.status === "error") && <p role="alert">Request failed</p>}
+                              {(message.error || message.result?.status === "error") && <p role="alert">{errorHeading(message.result?.error)}</p>}
                               {message.result?.status === "blocked" && <p role="status">Request refused</p>}
                               {message.text ? (
                                 <MessageResponse

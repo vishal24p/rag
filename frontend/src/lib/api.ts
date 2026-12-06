@@ -79,6 +79,8 @@ export async function sendQuery(query: string, signal: AbortSignal): Promise<Que
   }
   signal.throwIfAborted();
   if (response.status === 422) throw new Error("Enter a question of at most 10,000 characters.");
+  if (response.status === 502 || response.status === 504)
+    throw new Error("Backend service unavailable. Please try again.");
   let body: unknown;
   try {
     body = await response.json();

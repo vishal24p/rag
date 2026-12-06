@@ -9,12 +9,12 @@ const source = readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
 const tree = ts.createSourceFile("App.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const handlers: string[] = [];
 function collect(node: ts.Node) {
-  if (ts.isFunctionDeclaration(node) && ["submit", "stop", "evaluateAnswer"].includes(node.name?.text ?? ""))
+  if (ts.isFunctionDeclaration(node) && ["submit", "stop", "evaluateAnswer", "errorHeading"].includes(node.name?.text ?? ""))
     handlers.push(node.getText(tree));
   ts.forEachChild(node, collect);
 }
 collect(tree);
-assert.equal(handlers.length, 3);
+assert.equal(handlers.length, 4);
 const code = ts.transpileModule(handlers.join("\n"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022 },
 }).outputText;
@@ -156,3 +156,23 @@ assert.equal(completedView.type, "dl");
 assert.equal(completedView.children.length, 3);
 assert.equal(JSON.stringify(completedView).includes('"button"'), false);
 console.log("Manual evaluation UI eligibility, loading and three-value checks passed.");
+
+const headingRuntime = vm.createContext({});
+vm.runInContext(code, headingRuntime);
+for (const [codeValue, expectedHeading] of [
+  ["database-error", "Database unavailable"],
+  ["gateway-timeout", "Gateway unavailable"],
+  ["gateway-unavailable", "Gateway unavailable"],
+  ["retrieval-error", "Retrieval failed"],
+  ["generation-error", "Generation failed"],
+  ["unknown-error", "Request failed"],
+  ["", "Request failed"],
+  [null, "Request failed"],
+  [undefined, "Request failed"],
+] as const) {
+  assert.equal(
+    (headingRuntime as { errorHeading: (code?: string | null) => string }).errorHeading(codeValue),
+    expectedHeading,
+  );
+}
+console.log("Error heading mapping checks passed.");
