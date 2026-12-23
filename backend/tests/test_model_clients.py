@@ -19,6 +19,7 @@ def test_chat_roles_are_independent(monkeypatch):
         })
     monkeypatch.setattr(factory, "settings", replace(
         factory.settings, **config, gen_max_tokens=89, gen_temperature=0.4, judge_temperature=0.1,
+        gen_disable_thinking=False,
     ))
     factory.reset_cache()
     try:
@@ -32,6 +33,7 @@ def test_chat_roles_are_independent(monkeypatch):
         assert generation is factory.build_llm()
         assert generation.temperature == 0.4
         assert generation.max_tokens == 89
+        assert generation.extra_body is None
         assert judge.get_temperature(1) == judge.get_temperature(3) == 0.1
     finally:
         factory.reset_cache()
@@ -61,5 +63,31 @@ def test_ingestion_and_evaluation_use_same_embedding_endpoint(monkeypatch):
         evaluation = judge.build_judge_embeddings().embeddings
         assert ingestion.base_url == evaluation.base_url == config.embed_base_url
         assert ingestion.model_name == evaluation.model == config.embed_model
+    finally:
+        factory.reset_cache()
+
+
+def test_disabling_thinking_applies_only_to_generator(monkeypatch):
+    config = replace(factory.settings, gen_disable_thinking=True, judge_disable_thinking=False,
+                     gen_model="local-model", gen_api_key="local",
+                     judge_model="judge-model", judge_api_key="local")
+    monkeypatch.setattr(factory, "settings", config)
+    factory.reset_cache()
+    try:
+        assert factory.build_llm().extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
+        assert factory.build_judge_chat().extra_body is None
+    finally:
+        factory.reset_cache()
+
+
+def test_disabling_judge_thinking_does_not_change_generator(monkeypatch):
+    config = replace(factory.settings, gen_disable_thinking=False, judge_disable_thinking=True,
+                     gen_model="local-model", gen_api_key="local",
+                     judge_model="judge-model", judge_api_key="local")
+    monkeypatch.setattr(factory, "settings", config)
+    factory.reset_cache()
+    try:
+        assert factory.build_llm().extra_body is None
+        assert factory.build_judge_chat().extra_body == {"chat_template_kwargs": {"enable_thinking": False}}
     finally:
         factory.reset_cache()

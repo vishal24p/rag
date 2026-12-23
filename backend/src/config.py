@@ -66,9 +66,6 @@ class Settings:
     jev_timeout_seconds: float = float(os.getenv("JEV_TIMEOUT_SECONDS", "10"))
     jev_block_threshold: float = float(os.getenv("JEV_BLOCK_THRESHOLD", "0.5"))
     jev_kb_description: str = os.getenv("JEV_KB_DESCRIPTION", "LangChain Core documentation")
-    jev_rerank_prompt_path: str = os.getenv(
-        "JEV_RERANK_PROMPT_PATH", "prompts/jev_reranker.md",
-    )
 
     dense_top_k: int = _int_env("DENSE_TOP_K", 10)
     sparse_top_k: int = _int_env("SPARSE_TOP_K", 10)
@@ -89,12 +86,14 @@ class Settings:
 
     gen_temperature: float = float(os.getenv("GEN_TEMPERATURE", "0.2"))
     gen_max_tokens: int = _int_env("GEN_MAX_TOKENS", 400)
+    gen_disable_thinking: bool = _bool_env("GEN_DISABLE_THINKING", False)
 
     judge_provider: str = os.getenv("JUDGE_PROVIDER", "openai_compatible")
     judge_base_url: str = os.getenv("JUDGE_BASE_URL", "https://openrouter.ai/api/v1")
     judge_api_key: str = field(default=os.getenv("JUDGE_API_KEY", ""), repr=False)
     judge_model: str = os.getenv("JUDGE_MODEL", "")
     judge_temperature: float = float(os.getenv("JUDGE_TEMPERATURE", "0.0"))
+    judge_disable_thinking: bool = _bool_env("JUDGE_DISABLE_THINKING", False)
 
     def __post_init__(self) -> None:
         if self.db_connect_timeout <= 0:
