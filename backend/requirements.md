@@ -62,7 +62,7 @@ written; loosen them if your env already has working newer releases.
 ### 3. Local BGE reranker
 
 - `sentence-transformers==6.1.0` -- `CrossEncoder` scores each query/chunk
-  pair locally with the English `BAAI/bge-reranker-base` model. Import and
+  pair locally with the configured `RERANKER_MODEL` (default `BAAI/bge-reranker-v2-m3`). Import and
   model loading happen on the first non-empty rerank call; weights download
   then if absent from the Hugging Face cache. Query and chunk text stay local.
 - Descending relevance scores and `RERANK_TOP_N` select final context from

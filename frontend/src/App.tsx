@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  ChevronRight,
   Copy,
   Moon,
   Sun,
@@ -42,7 +43,7 @@ import {
   PromptInputActions,
   PromptInputTextarea,
 } from "@/components/prompt-kit/prompt-input";
-import { sendEvaluation, sendQuery, validPrompt, type EvaluationResponse, type QueryResponse } from "@/lib/api";
+import { sendEvaluation, sendQuery, validPrompt, type EvaluationResponse, type QueryResponse, type QueryStep } from "@/lib/api";
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
@@ -52,10 +53,59 @@ type ChatMessage = {
   error?: boolean;
   query?: string;
   evaluation?: "running" | EvaluationResponse;
+  steps?: QueryStep[];
 };
 type Thread = { id: string; title: string; messages: ChatMessage[] };
 const initialThreads: Thread[] = [{ id: "welcome", title: "New conversation", messages: [] }];
 type PendingRequest = { threadId: string; messageId: string; controller: AbortController };
+
+function RunningStepTime() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = performance.now();
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span aria-hidden="true">{formatDuration(seconds * 1000)}</span>;
+}
+
+function formatDuration(ms: number) {
+  if (ms < 1) return "<1 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+function PipelineTimings({ steps, pending, result }: {
+  steps: QueryStep[];
+  pending: boolean;
+  result?: QueryResponse;
+}) {
+  const running = steps.find(step => step.status === "running");
+  const last = steps.at(-1);
+  const label = pending ? running?.step ?? "Finishing request…"
+    : last?.status === "failed" ? `${last.step} failed`
+      : last?.status === "running" ? `${last.step} interrupted` : "Response timing";
+  return (
+    <details className="pipeline-timings">
+      <summary>
+        <ChevronRight className="pipeline-chevron" aria-hidden="true" />
+        <span role={pending ? "status" : undefined}>{label}</span>
+        {pending && running ? <RunningStepTime key={running.step} />
+          : result ? <span>{formatDuration(result.total_request_ms)} total</span> : null}
+      </summary>
+      <dl className="pipeline-breakdown" aria-label="Pipeline timings">
+        {steps.map(step => (
+          <div key={step.step}>
+            <dt>{step.step}</dt>
+            <dd>{step.status === "running" ? pending ? "Running" : "Interrupted"
+              : `${step.status === "failed" ? "Failed · " : ""}${formatDuration(step.elapsed_ms)}`}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
 function errorHeading(code?: string | null): string {
   if (!code) return "Request failed";
   if (code.startsWith("gateway-")) return "Gateway unavailable";
@@ -157,7 +207,25 @@ function ChatApp() {
     } : thread));
     setInput("");
     try {
-      const result = await sendQuery(text, request.controller.signal);
+      const result = await sendQuery(text, request.controller.signal, step => {
+        if (requestRef.current !== request) return;
+        setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+          ...thread,
+          messages: thread.messages.map(message => {
+            if (message.id !== messageId) return message;
+            const steps = message.steps ?? [];
+            return { ...message, steps: steps.some(item => item.step === step.step)
+              ? steps.map(item => item.step === step.step ? step : item) : [...steps, step] };
+          }),
+        } : thread));
+      }, delta => {
+        if (requestRef.current !== request) return;
+        setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+          ...thread,
+          messages: thread.messages.map(message => message.id === messageId
+            ? { ...message, text: message.text + delta } : message),
+        } : thread));
+      });
       if (requestRef.current !== request || request.controller.signal.aborted) return;
       setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
         ...thread,
@@ -386,18 +454,23 @@ function ChatApp() {
                             <div className="assistant-body">
                               {(message.error || message.result?.status === "error") && <p role="alert">{errorHeading(message.result?.error)}</p>}
                               {message.result?.status === "blocked" && <p role="status">Request refused</p>}
+                              {!!message.steps?.length && (
+                                <PipelineTimings steps={message.steps} result={message.result}
+                                  pending={pending?.messageId === message.id} />
+                              )}
                               {message.text ? (
                                 <MessageResponse
-                                  isAnimating={false}
+                                  isAnimating={pending?.messageId === message.id && !message.result}
                                 >
                                   {message.text}
                                 </MessageResponse>
                               ) : message.stopped ? (
                                 <p>Waiting cancelled.</p>
-                              ) : pending?.messageId === message.id ? <p role="status">Thinking...</p> : null}
+                              ) : pending?.messageId === message.id && !message.steps?.length ? <p role="status">Starting request…</p> : null}
                               {message.result && (
                                 <p className="text-xs text-muted-foreground mt-2">
-                                  Route: {message.result.route ?? "unavailable"} · Jev: {message.result.jev_decision_ms === null ? "N/A" : `${message.result.jev_decision_ms.toFixed(0)} ms`} · Total: {message.result.total_request_ms.toFixed(0)} ms
+                                  Route: {message.result.route ?? "unavailable"}
+                                  {!message.steps?.length && ` · Total: ${formatDuration(message.result.total_request_ms)}`}
                                 </p>
                               )}
                               {message.result?.status === "ok" && message.result.route === "RAG" &&
@@ -416,7 +489,6 @@ function ChatApp() {
                                         <SourceContent
                                           title={`Chunk ${chunk.chunk_id}`}
                                           description={chunk.content}
-                                          chunkId={chunk.chunk_id}
                                         />
                                       </Source>
                                     ))}

@@ -45,3 +45,13 @@ def test_generate_accepts_dict_contexts():
     user_text = g.llm.last_chat[1].content
     assert "[1] alpha" in user_text
     assert "[2] beta" in user_text
+
+
+def test_generate_includes_docs_help_link_once_in_system_message():
+    g = _gen_with_fake()
+    g.generate("q", ["alpha", "beta"])
+
+    system_msg, user_msg = g.llm.last_chat
+    url = "https://docs.langchain.com/use-these-docs"
+    assert system_msg.content.count(url) == 1
+    assert url not in user_msg.content

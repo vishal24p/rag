@@ -73,6 +73,7 @@ class Settings:
     dense_top_k: int = _int_env("DENSE_TOP_K", 10)
     sparse_top_k: int = _int_env("SPARSE_TOP_K", 10)
     rrf_top_n: int = _int_env("RRF_TOP_N", 20)
+    reranker_model: str = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
     rerank_top_n: int = _int_env("RERANK_TOP_N", 5)
 
     # Query rewriting: runs after the gateway selects RAG, before retrieval.

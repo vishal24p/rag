@@ -1,6 +1,6 @@
 # RAG chat UI
 
-Chat layout adapted from [prompt-kit Full Chat App](https://www.prompt-kit.com/c/full-chat-app): history sidebar, 64px header, open transcript, right-aligned user bubbles, and rounded bottom composer. Libraries.dev bot avatar supplies assistant identity. Citation buttons show actual retrieved chunk previews on hover, focus, or tap.
+Chat layout adapted from [prompt-kit Full Chat App](https://www.prompt-kit.com/c/full-chat-app): history sidebar, 64px header, open transcript, right-aligned user bubbles, and rounded bottom composer. Libraries.dev bot avatar supplies assistant identity. Citation buttons show actual retrieved chunk previews when activated by click, tap, or keyboard.
 
 Built with React 19, TypeScript, Tailwind 4, shadcn/ui, and Vercel AI Elements. The project name is RAG; branding uses a text wordmark.
 
@@ -32,7 +32,7 @@ Vite proxies `/api` to port 8000. Backend settings and Zen credentials belong in
 
 ## Scope
 
-Live text chat through `POST /api/query`. Jev chooses refusal, RAG or DIRECT before downstream work. Answers arrive as complete responses; loading state does not simulate token streaming. Only successful RAG answers have sources. Completed requests show `jev_decision_ms` and `total_request_ms` from the backend service; total excludes HTTP queueing, serialization, browser/network time and rendering.
+Live text chat through `POST /api/query/stream`. The UI shows pipeline progress and streams answer text as it arrives. When enabled, Jev chooses refusal, RAG, or DIRECT before downstream work. Only successful RAG answers have sources. Completed requests show `jev_decision_ms` and `total_request_ms` from the backend service; total excludes HTTP queueing, serialization, browser/network time and rendering.
 
 Threads reset on refresh. Each request contains the current query only, so displayed chat history does not provide model memory. No document uploads or indexing controls are included. Stop cancels the browser request and ignores late results; backend inference already running can continue. API/provider failures show an error rather than a sample answer.
 

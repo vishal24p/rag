@@ -55,6 +55,7 @@ def test_settings_retrieval_limits_are_configurable(monkeypatch):
     monkeypatch.setenv("SPARSE_TOP_K", "9")
     monkeypatch.setenv("RRF_TOP_N", "4")
     monkeypatch.setenv("RERANK_TOP_N", "2")
+    monkeypatch.setenv("RERANKER_MODEL", "test/custom-reranker")
     importlib.reload(cfg_mod)
 
     configured = cfg_mod.Settings()
@@ -62,6 +63,7 @@ def test_settings_retrieval_limits_are_configurable(monkeypatch):
     assert configured.sparse_top_k == 9
     assert configured.rrf_top_n == 4
     assert configured.rerank_top_n == 2
+    assert configured.reranker_model == "test/custom-reranker"
     assert not hasattr(configured, "rerank_candidates")
 
 

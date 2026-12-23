@@ -139,6 +139,7 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
             gen_model="generator",
             judge_model="judge",
             embed_model="embeddings",
+            reranker_model="test/custom-reranker",
             jev_api={"name": "Get Jev AI", "model": None},
         ),
     )
@@ -161,7 +162,7 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
         "generator": "generator",
         "judge_llm": "judge",
         "evaluation_embeddings": "embeddings",
-        "reranker": "BAAI/bge-reranker-base",
+        "reranker": "test/custom-reranker",
         "jev_provider": "Get Jev AI",
     }
 

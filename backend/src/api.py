@@ -1,16 +1,20 @@
 """Thin HTTP adapter for the existing stateless query service."""
 from functools import wraps
+import asyncio
+import json
 import logging
 from threading import Lock
 from types import SimpleNamespace
 from typing import Annotated, Literal
 
 from fastapi import Depends, FastAPI, Response
+from fastapi.responses import StreamingResponse
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
 
 from src.config import validate_db_config
 from src.logging_setup import setup_logging
+from src.query_progress import answer_delta, progress
 from src.query_service import QueryService, SAFE_GATEWAY_ERRORS
 
 setup_logging()
@@ -197,3 +201,43 @@ def query(
         jev_decision_ms=result.jev_decision_ms, total_request_ms=result.total_request_ms,
         error=error,
     )
+
+
+@app.post("/api/query/stream")
+async def query_stream(request: QueryRequest, service: QueryService = Depends(get_query_service)):
+    async def events():
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[str | None] = asyncio.Queue()
+
+        def run():
+            def emit(event: dict):
+                loop.call_soon_threadsafe(queue.put_nowait, json.dumps(event) + "\n")
+
+            def notify(step: str, status: str, elapsed_ms: float):
+                emit({"step": step, "status": status, "elapsed_ms": elapsed_ms})
+
+            token = progress.set(notify)
+            delta_token = answer_delta.set(lambda text: emit({"delta": text}))
+            try:
+                result = query(request, Response(), service)
+                return '{"result":' + result.model_dump_json() + "}\n"
+            finally:
+                answer_delta.reset(delta_token)
+                progress.reset(token)
+
+        async def produce():
+            try:
+                queue.put_nowait(await asyncio.to_thread(run))
+            except Exception:
+                log.exception("Query stream failed")
+            finally:
+                queue.put_nowait(None)
+
+        producer = asyncio.create_task(produce())
+        try:
+            while (event := await queue.get()) is not None:
+                yield event
+        finally:
+            producer.cancel()
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")

@@ -1,4 +1,4 @@
-"""Rank retrieved chunks locally with the English BGE cross-encoder."""
+"""Rank retrieved chunks locally with the BGE cross-encoder."""
 from __future__ import annotations
 
 import logging
@@ -21,7 +21,7 @@ class BGEReranker:
             if self._model is None:
                 from sentence_transformers import CrossEncoder
 
-                self._model = CrossEncoder("BAAI/bge-reranker-base")
+                self._model = CrossEncoder(settings.reranker_model)
             pairs = [(query, candidate["content"]) for candidate in candidates]
             scores = self._model.predict(pairs, show_progress_bar=False)
             if len(scores) != len(candidates):

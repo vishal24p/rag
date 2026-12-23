@@ -20,8 +20,8 @@ import psycopg
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from src.config import settings, validate_db_config  # noqa: E402
-from src.logging_setup import setup_logging  # noqa: E402
+from src.config import settings, validate_db_config  # noqa: E402  # diff-guard-ok: direct script execution adds backend to sys.path before local imports
+from src.logging_setup import setup_logging  # noqa: E402  # diff-guard-ok: direct script execution adds backend to sys.path before local imports
 
 log = logging.getLogger("apply_migration")
 

@@ -20,23 +20,14 @@ from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.config import settings
 from src.llm.factory import build_rewrite_llm
+from src.prompt_config import prompt_text
 
 log = logging.getLogger(__name__)
 
 _ROLE_PREFIX_RE = re.compile(r"^(assistant|user|system)\s*:\s*", re.IGNORECASE)
 
 
-REWRITE_SYSTEM_PROMPT = (
-    "You are a query rewriter for a Kubernetes documentation RAG system.\n"
-    "Your job: rewrite the user's question into a single, clear,\n"
-    "self-contained search query that will retrieve relevant documentation.\n\n"
-    "Rules:\n"
-    "- Output ONE query only. No explanations, no preamble.\n"
-    "- Keep it concise (under 30 words).\n"
-    "- Preserve the user's core intent.\n"
-    "- Expand abbreviations if they help retrieval.\n"
-    "- Do not add information the user did not ask about.\n"
-)
+REWRITE_SYSTEM_PROMPT = prompt_text("rewrite", "system")
 
 
 def _clean_rewritten_query(text: str) -> str:

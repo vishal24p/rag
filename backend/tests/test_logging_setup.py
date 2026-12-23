@@ -10,12 +10,12 @@ from src import logging_setup
 
 
 def test_stdout_preserves_tracebacks_but_masks_configured_credentials(tmp_path):
-    credentials = {
-        "JEV_API_KEY": "jev-test-key-12345",
-        "DB_PASSWORD": "db-test-password-12345",
-        "TEST_TOKEN": "test-token-12345",
-        "TEST_SECRET": "test-secret-12345",
-    }
+    credentials = dict(
+        JEV_API_KEY="synthetic Jev credential",
+        DB_PASSWORD="synthetic database credential",
+        TEST_TOKEN="synthetic token credential",
+        TEST_SECRET="synthetic test secret",
+    )
     result = subprocess.run(
         [sys.executable, "-c", """
 import logging
@@ -45,7 +45,10 @@ except RuntimeError:
 
 
 def test_backend_file_captures_raw_and_uvicorn_logs_once_and_appends(tmp_path):
-    credentials = {"JEV_API_KEY": "opencode-key-12345", "GETJEVAI_API_KEY": "getjev-key-12345"}
+    credentials = dict(
+        JEV_API_KEY="synthetic OpenCode credential",
+        GETJEVAI_API_KEY="synthetic GetJev credential",
+    )
     path = tmp_path / "backend.log"
     command = [sys.executable, "-c", """
 import logging

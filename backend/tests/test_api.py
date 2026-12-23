@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 from types import SimpleNamespace
 import time
 
@@ -6,7 +7,9 @@ from fastapi.testclient import TestClient
 import pytest
 
 from src.api import app, get_query_service, _cached_component, _serialized_retriever
-from src.query_service import QueryResult
+from src.query_service import QueryResult, QueryService
+from src.retrieval.hybrid_retriever import HybridRetriever
+from src.retrieval.reranked_retriever import RerankedRetriever
 
 
 @pytest.fixture
@@ -33,6 +36,45 @@ def test_rag_preserves_sources_and_public_fields(client):
     assert data["jev_decision_ms"] == 10 and data["total_request_ms"] == 20
     assert set(data) == {"request_id", "status", "route", "block_score", "blocked",
                          "answer", "contexts", "jev_decision_ms", "total_request_ms", "error"}
+
+
+def test_query_stream_reports_real_pipeline_steps(client, monkeypatch):
+    from dataclasses import replace
+    from langchain_core.language_models.fake_chat_models import FakeListChatModel
+    from src import query_service
+    from src.generation.generator import Generator
+
+    api, _, _ = client
+    monkeypatch.setattr(query_service, "settings", replace(
+        query_service.settings, jev_routing_enabled=False, query_rewrite_enabled=True
+    ))
+    hit = {"chunk_id": 1, "content": "passage", "score": 0.5}
+    search = SimpleNamespace(retrieve=lambda *args, **kwargs: [hit])
+    hybrid = HybridRetriever("", dense_retriever=search, sparse_retriever=search)
+    ranker = SimpleNamespace(rerank=lambda query, rows, top_n: rows)
+    generator = Generator.__new__(Generator)
+    generator.llm = FakeListChatModel(responses=["answer"])
+    rewrite_model = FakeListChatModel(responses=["internal"])
+    service = QueryService(
+        retriever_factory=lambda: RerankedRetriever("", hybrid=hybrid, reranker=ranker),
+        generator_factory=lambda: generator,
+        rewriter=lambda q: rewrite_model.invoke(q).text,
+    )
+    app.dependency_overrides[get_query_service] = lambda: service
+    response = api.post("/api/query/stream", json={"query": "question"})
+    assert response.headers["content-type"].startswith("application/x-ndjson")
+    *events, final = map(json.loads, response.text.splitlines())
+    steps = [event for event in events if "step" in event]
+    deltas = [event["delta"] for event in events if "delta" in event]
+    assert len(deltas) > 1 and "".join(deltas) == "answer"
+    assert all(events.index(event) > events.index(steps[-2]) for event in events if "delta" in event)
+    names = ["Query rewrite", "Hybrid search · vector", "Hybrid search · BM25", "Rank fusion", "Reranking", "Answer generation"]
+    assert [(step["step"], step["status"]) for step in steps] == [
+        (name, status) for name in names for status in ("running", "done")
+    ]
+    assert all(step["elapsed_ms"] >= 0 for step in steps)
+    assert final["result"]["answer"] == "answer"
+    assert final["result"]["contexts"][0]["chunk_id"] == 1
 
 
 @pytest.mark.parametrize("body", [{}, {"query": ""}, {"query": " \n\t"},

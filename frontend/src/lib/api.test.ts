@@ -28,6 +28,24 @@ try {
     return Response.json(response);
   };
   assert.deepEqual(await sendQuery(" question ", signal()), response);
+  const progress = { step: "Hybrid search · vector", status: "done", elapsed_ms: 12 };
+  const wire = new TextEncoder().encode([progress, { delta: "An" }, { delta: "swer [1]" },
+    { result: response }].map(event => JSON.stringify(event) + "\n").join(""));
+  const boundary = wire.indexOf(0xc2) + 1;
+  globalThis.fetch = async url => {
+    assert.equal(url, "/api/query/stream");
+    return new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(wire.slice(0, boundary));
+        controller.enqueue(wire.slice(boundary));
+        controller.close();
+      },
+    }), { headers: { "Content-Type": "application/x-ndjson" } });
+  };
+  const events: unknown[] = [];
+  assert.deepEqual(await sendQuery("question", signal(), event => events.push(event),
+    delta => events.push(delta)), response);
+  assert.deepEqual(events, [progress, "An", "swer [1]"]);
   for (const [status, body] of [
     [200, { ...response, route: "DIRECT", contexts: [] }],
     [403, { ...response, status: "blocked", blocked: true, contexts: [] }],

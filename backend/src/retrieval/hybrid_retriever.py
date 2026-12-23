@@ -11,6 +11,7 @@ import logging
 import time
 
 from src.config import settings
+from src.query_progress import timed_step
 from src.retrieval.dense_retriever import DenseRetriever
 from src.retrieval.sparse_retriever import SparseRetriever
 
@@ -50,13 +51,16 @@ class HybridRetriever:
             dense_limit, sparse_limit, rrf_limit,
         )
         t = time.perf_counter()
-        dense_hits = self.dense.retrieve(query, top_k=dense_limit)
+        with timed_step("Hybrid search · vector"):
+            dense_hits = self.dense.retrieve(query, top_k=dense_limit)
         log.info("dense hits=%d (%.1f ms)", len(dense_hits), _timed_ms(t))
         t = time.perf_counter()
-        sparse_hits = self.sparse.retrieve(query, top_k=sparse_limit)
+        with timed_step("Hybrid search · BM25"):
+            sparse_hits = self.sparse.retrieve(query, top_k=sparse_limit)
         log.info("sparse hits=%d (%.1f ms)", len(sparse_hits), _timed_ms(t))
 
-        fused = self._fuse(dense_hits, sparse_hits, rrf_limit)
+        with timed_step("Rank fusion"):
+            fused = self._fuse(dense_hits, sparse_hits, rrf_limit)
         log.info("rrf fused=%d", len(fused))
         return fused
 

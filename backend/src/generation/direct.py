@@ -2,11 +2,9 @@
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.llm.factory import build_llm
+from src.prompt_config import prompt_text
 
-DIRECT_SYSTEM_PROMPT = (
-    "You are a helpful assistant. Answer the user's request directly and concisely. "
-    "Be honest about uncertainty. Do not invent sources or citations."
-)
+DIRECT_SYSTEM_PROMPT = prompt_text("direct", "system")
 
 
 class DirectGenerator:

@@ -17,6 +17,12 @@ export type EvaluationResponse = {
   context_precision: number | null;
 };
 
+export type QueryStep = {
+  step: string;
+  status: "running" | "done" | "failed";
+  elapsed_ms: number;
+};
+
 export async function sendEvaluation(input: {
   query: string; answer: string; contexts: string[];
 }): Promise<EvaluationResponse> {
@@ -63,12 +69,48 @@ function isQueryResponse(value: unknown): value is QueryResponse {
     ((row.status === "ok" && row.route === "RAG") || row.contexts.length === 0);
 }
 
-export async function sendQuery(query: string, signal: AbortSignal): Promise<QueryResponse> {
+async function readQueryStream(body: ReadableStream<Uint8Array>, signal: AbortSignal,
+                               onStep: (step: QueryStep) => void,
+                               onDelta?: (text: string) => void): Promise<QueryResponse> {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let pending = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      signal.throwIfAborted();
+      if (done) throw new Error("Incomplete query stream");
+      pending += decoder.decode(value, { stream: true });
+      const lines = pending.split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event && isQueryResponse(event.result)) return event.result;
+        if (event && typeof event.delta === "string") {
+          onDelta?.(event.delta);
+          continue;
+        }
+        if (!event || typeof event.step !== "string" ||
+            !["running", "done", "failed"].includes(event.status) ||
+            !finite(event.elapsed_ms) || event.elapsed_ms < 0) {
+          throw new Error("Invalid progress event");
+        }
+        onStep(event);
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export async function sendQuery(query: string, signal: AbortSignal,
+                                onStep?: (step: QueryStep) => void,
+                                onDelta?: (text: string) => void): Promise<QueryResponse> {
   if (!validPrompt(query)) throw new Error("Enter a question of at most 10,000 characters.");
   let response: Response;
   try {
     signal.throwIfAborted();
-    response = await fetch("/api/query", {
+    response = await fetch(onStep ? "/api/query/stream" : "/api/query", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ query }), signal,
     });
@@ -83,6 +125,10 @@ export async function sendQuery(query: string, signal: AbortSignal): Promise<Que
     throw new Error("Backend service unavailable. Please try again.");
   let body: unknown;
   try {
+    if (onStep && response.ok && response.body &&
+        response.headers.get("content-type")?.startsWith("application/x-ndjson")) {
+      return await readQueryStream(response.body, signal, onStep, onDelta);
+    }
     body = await response.json();
   } catch {
     signal.throwIfAborted();

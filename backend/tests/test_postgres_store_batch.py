@@ -1,6 +1,8 @@
 """Tests for PostgresStore.insert_chunks_many -- the batched multi-row INSERT."""
 from __future__ import annotations
 
+import pytest
+
 
 class FakeCursor:
     def __init__(self) -> None:
@@ -109,3 +111,45 @@ def test_insert_chunks_many_empty():
     store.connection_string = "x"
     store.table = "chunks"
     assert store.insert_chunks_many([]) == []
+
+
+@pytest.mark.parametrize("populated, fail_insert", [(True, False), (False, True), (False, False)])
+def test_guarded_insert_checks_empty_table_in_write_transaction(monkeypatch, populated, fail_insert):
+    import src.storage.postgres_store as mod
+
+    statements = []
+
+    class Cursor(FakeCursor):
+        def execute(self, statement, params=None):
+            statements.append(statement.split()[0])
+            if statements[-1] == "INSERT":
+                if fail_insert:
+                    raise RuntimeError("insert failed")
+                super().execute(statement, params)
+
+        def fetchone(self):
+            return (populated,)
+
+    class Conn(FakeConn):
+        def __exit__(self, exc_type, value, tb):
+            statements.append("EXIT_ERROR" if exc_type else "EXIT_OK")
+            return False
+
+        def commit(self):
+            statements.append("COMMIT")
+
+    conn = Conn()
+    conn.cursor_obj = Cursor()
+    monkeypatch.setattr(mod, "connect", lambda *a, **kw: conn)
+    store = mod.PostgresStore("unused")
+    rows = [{"document_id": "a.md", "chunk_index": 0, "content": "a", "embedding": [0.1]}]
+    if populated or fail_insert:
+        with pytest.raises(RuntimeError, match="already contains|insert failed"):
+            store.insert_chunks_many(rows, require_empty=True)
+    else:
+        assert store.insert_chunks_many(rows, require_empty=True) == [1000]
+
+    assert statements[:2] == ["LOCK", "SELECT"]
+    assert ("INSERT" in statements) is (not populated)
+    assert ("COMMIT" in statements) is (not populated and not fail_insert)
+    assert statements[-1] == ("EXIT_ERROR" if populated or fail_insert else "EXIT_OK")

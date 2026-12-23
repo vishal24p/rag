@@ -13,6 +13,7 @@ import logging
 import time
 
 from src.config import settings
+from src.query_progress import timed_step
 from src.retrieval.hybrid_retriever import HybridRetriever
 from src.retrieval.reranker import BGEReranker
 
@@ -60,7 +61,8 @@ class RerankedRetriever:
             top_k=rrf_limit,
         )
         rerank_input = rrf_pool[:rrf_limit]
-        reranked = self.reranker.rerank(query, rerank_input, top_n=final)
+        with timed_step("Reranking"):
+            reranked = self.reranker.rerank(query, rerank_input, top_n=final)
         log.info(
             "pipeline end: rrf=%d -> reranked=%d (total %.1f ms)",
             len(rrf_pool), len(reranked),

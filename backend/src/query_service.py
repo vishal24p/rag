@@ -13,6 +13,7 @@ import psycopg
 
 from src.config import settings
 from src.gateway import GatewayDecision, GatewayError, GatewayProvider, OpenCodeJevProvider
+from src.query_progress import answer_delta, timed_step
 
 log = logging.getLogger(__name__)
 BLOCK_REFUSAL = "I can't help with that request."
@@ -119,8 +120,9 @@ class QueryService:
             return {"route": "RAG"}
         started = time.perf_counter()
         try:
-            decision = (self.gateway or OpenCodeJevProvider()).decide(state["query"])
-            decision = GatewayDecision(decision.request_block, decision.retrieval_route)
+            with timed_step("Jev routing"):
+                decision = (self.gateway or OpenCodeJevProvider()).decide(state["query"])
+                decision = GatewayDecision(decision.request_block, decision.retrieval_route)
             update = {"route": decision.retrieval_route, "block_score": decision.request_block}
         except Exception as exc:
             log.exception("request failed request_id=%s stage=gateway", state["request_id"])
@@ -146,17 +148,22 @@ class QueryService:
         return {"blocked": True, "status": "blocked", "answer": BLOCK_REFUSAL}
 
     def _direct_node(self, state: _QueryState):
-        return {"answer": self.direct_generator_factory().generate(state["query"])}
+        with timed_step("Answer generation"):
+            return {"answer": self.direct_generator_factory().generate(state["query"])}
 
     def _rewrite_node(self, state: _QueryState):
-        return {"rewritten_query": self.rewriter(state["query"])}
+        if not settings.query_rewrite_enabled:
+            return {"rewritten_query": self.rewriter(state["query"])}
+        with timed_step("Query rewrite"):
+            return {"rewritten_query": self.rewriter(state["query"])}
 
     def _retrieve_node(self, state: _QueryState):
         rrf, contexts = self.retriever_factory().retrieve(state["rewritten_query"])
         return {"rrf": rrf, "contexts": contexts}
 
     def _generate_node(self, state: _QueryState):
-        return {"answer": self.generator_factory().generate(state["query"], state["contexts"])}
+        with timed_step("Answer generation"):
+            return {"answer": self.generator_factory().generate(state["query"], state["contexts"])}
 
     def _evaluation_node(self, state: _QueryState):
         scores: dict[str, float | None] = {"faithfulness": None, "answer_relevancy": None, "context_precision": None}
@@ -169,8 +176,8 @@ class QueryService:
                 build_judge_llm(), build_judge_embeddings(),
             )["mean"]
             for name in scores:
-                key = "llm_context_precision_without_reference" if name == "context_precision" else name
-                value = result.get(key)
+                metric_name = "llm_context_precision_without_reference" if name == "context_precision" else name
+                value = result.get(metric_name)
                 scores[name] = float(value) if value is not None and math.isfinite(value) else None
         except Exception as exc:
             log.warning("evaluation failed request_id=%s error=%s", state["request_id"], type(exc).__name__)
@@ -193,10 +200,19 @@ class QueryService:
         stage = "gateway"
         try:
             # Apply completed nodes before advancing to a node that might fail.
-            for update in self._graph.stream(
+            emit_delta = answer_delta.get()
+            modes = ["updates", "messages"] if emit_delta else "updates"
+            for event in self._graph.stream(
                 {"request_id": result.request_id, "query": query, "retrieve_only": retrieve_only},
-                stream_mode="updates",
+                stream_mode=modes,
             ):
+                mode, update = event if emit_delta else ("updates", event)
+                if mode == "messages":
+                    message, metadata = update
+                    if emit_delta and metadata.get("langgraph_node") in ("generate", "direct"):
+                        if text := message.text:
+                            emit_delta(text)
+                    continue
                 for node, values in update.items():
                     for name, value in values.items():
                         setattr(result, name, value)

@@ -7,10 +7,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import psycopg  # noqa: E402
-from psycopg import sql  # noqa: E402
+import psycopg  # noqa: E402  # diff-guard-ok: direct script execution adds backend to sys.path before local imports
+from psycopg import sql  # noqa: E402  # diff-guard-ok: direct script execution adds backend to sys.path before local imports
 
-from src.config import settings  # noqa: E402
+from src.config import settings  # noqa: E402  # diff-guard-ok: direct script execution adds backend to sys.path before local imports
 
 
 def main() -> int:

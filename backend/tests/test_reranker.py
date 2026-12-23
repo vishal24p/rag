@@ -21,7 +21,7 @@ def encoder(monkeypatch):
 
 
 def test_reranker_batches_query_content_pairs_and_preserves_candidates(encoder):
-    from src.retrieval.reranker import BGEReranker
+    from src.retrieval.reranker import BGEReranker, settings
 
     constructor, model = encoder
     model.predict.return_value = [0.2, 0.9, 0.6]
@@ -32,7 +32,7 @@ def test_reranker_batches_query_content_pairs_and_preserves_candidates(encoder):
 
     out = reranker.rerank("deployment?", candidates, top_n=2)
 
-    constructor.assert_called_once_with("BAAI/bge-reranker-base")
+    constructor.assert_called_once_with(settings.reranker_model)
     model.predict.assert_called_once_with(
         [("deployment?", "pods"), ("deployment?", "deployment details"), ("deployment?", "routing")],
         show_progress_bar=False,
@@ -50,6 +50,16 @@ def test_reranker_empty_input_does_not_load_model(encoder):
     assert BGEReranker().rerank("q", []) == []
     constructor.assert_not_called()
     model.predict.assert_not_called()
+
+
+def test_reranker_loads_configured_model(monkeypatch, encoder):
+    import src.retrieval.reranker as module
+
+    constructor, model = encoder
+    model.predict.return_value = [0.2]
+    monkeypatch.setattr(module, "settings", replace(module.settings, reranker_model="test/custom-reranker"))
+    module.BGEReranker().rerank("q", [_hit(1, "passage")])
+    constructor.assert_called_once_with("test/custom-reranker")
 
 
 def test_reranker_default_limit_ranks_twenty_candidates(monkeypatch, encoder):

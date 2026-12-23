@@ -43,12 +43,12 @@ def _install_vertexai_stub() -> None:
 
 _install_vertexai_stub()
 
-from langchain_ollama import OllamaEmbeddings  # noqa: E402
-from ragas.embeddings import LangchainEmbeddingsWrapper  # noqa: E402
-from ragas.llms import LangchainLLMWrapper  # noqa: E402
+from langchain_ollama import OllamaEmbeddings  # noqa: E402  # diff-guard-ok: RAGAS compatibility setup runs before importing its dependencies
+from ragas.embeddings import LangchainEmbeddingsWrapper  # noqa: E402  # diff-guard-ok: RAGAS compatibility setup runs before importing its dependencies
+from ragas.llms import LangchainLLMWrapper  # noqa: E402  # diff-guard-ok: RAGAS compatibility setup runs before importing its dependencies
 
-from src.config import settings  # noqa: E402
-from src.llm.factory import build_judge_chat  # noqa: E402
+from src.config import settings  # noqa: E402  # diff-guard-ok: RAGAS compatibility setup runs before importing its dependencies
+from src.llm.factory import build_judge_chat  # noqa: E402  # diff-guard-ok: RAGAS compatibility setup runs before importing its dependencies
 
 
 class _JudgeWrapper(LangchainLLMWrapper):

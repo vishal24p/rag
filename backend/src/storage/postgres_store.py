@@ -60,12 +60,14 @@ class PostgresStore:
             conn.commit()
         return row_id
 
-    def insert_chunks_many(self, items: list[dict], *, batch_size: int = 200) -> list[int]:
+    def insert_chunks_many(
+        self, items: list[dict], *, batch_size: int = 200, require_empty: bool = False
+    ) -> list[int]:
         """Insert many chunks in a single round-trip per batch.
 
         Each item is a dict with keys: ``document_id``, ``chunk_index``,
         ``content``, ``embedding``. Returns the list of generated row ids
-        in the same order.
+        in the same order. Set `require_empty` to guard an initial corpus import.
 
         Why not use ``psycopg.extras.execute_values``?
         The ``psycopg`` 3.x stdlib doesn't ship ``psycopg.extras`` as a
@@ -80,6 +82,11 @@ class PostgresStore:
         placeholder_block_one = "(%s, %s, %s, %s)"
         with connect(self.connection_string, connect_timeout=settings.db_connect_timeout) as conn:
             with conn.cursor() as cur:
+                if require_empty:
+                    cur.execute(f"LOCK TABLE {self.table} IN SHARE ROW EXCLUSIVE MODE")
+                    cur.execute(f"SELECT EXISTS (SELECT 1 FROM {self.table})")
+                    if cur.fetchone()[0]:
+                        raise RuntimeError(f"Table {self.table} already contains chunks")
                 start = 0
                 n = len(items)
                 while start < n:
