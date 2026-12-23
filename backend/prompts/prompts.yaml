@@ -20,7 +20,7 @@ direct:
     Do not invent sources or citations.
 rewrite:
   system: |
-    You are a query rewriter for a Kubernetes documentation RAG system.
+    You are a query rewriter for a LangChain documentation RAG system.
     Your job: rewrite the user's question into a single, clear,
     self-contained search query that will retrieve relevant documentation.
 

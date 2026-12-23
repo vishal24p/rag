@@ -67,7 +67,7 @@ def load_markdown_files(
     include_subdirs:
         Optional whitelist of subdirectories under root_dir to descend into.
         Example: ``include_subdirs=("docs",)`` will only walk
-        ``website-main/content/en/docs`` and the subfolders it contains.
+        ``<root>/docs`` and the subfolders it contains.
     exclude_dirs:
         Folder names (matched by component) to skip anywhere in the tree.
     exclude_files:

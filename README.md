@@ -1,4 +1,4 @@
-# RAG over Kubernetes Docs
+# RAG over LangChain Core Docs
 
 Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; the configured OpenAI-compatible chat model generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
 
@@ -7,8 +7,8 @@ Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or 
 | Layer | Tool |
 |---|---|
 | Database + Index | ParadeDB (pgvector + BM25) |
-| Embeddings | `nomic-embed-text-v2-moe` via Ollama |
-| Semantic Chunker | LlamaIndex `SemanticSplitterNodeParser` |
+| Embeddings | `bge-m3` via Ollama |
+| Ingestion | Prepared LangChain Core chunks |
 | Hybrid Fusion | RRF (Reciprocal Rank Fusion, k=60) |
 | Reranker | Local BGE cross-encoder (default `BAAI/bge-reranker-v2-m3`) |
 | Generator | LangChain `ChatOpenAI` with the configured generation endpoint |
@@ -39,6 +39,8 @@ React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retri
 Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, the local BGE model scores the rewritten query against each retrieved chunk. The generator then receives the highest-scoring chunks.
 
 ## Version log
+
+The V1 and V1.1 results below are historical experiments on Kubernetes documentation.
 
 ### V1 -- Hybrid retrieval, oversized chunks
 
@@ -98,25 +100,25 @@ The current version uses a local BGE cross-encoder for reranking. Hybrid retriev
   - Install Python packages with `pip install -r backend/requirements.txt` from the repository root. See
     [`requirements.md`](backend/requirements.md) for the package inventory and
     non-Python prerequisites.
-- **Ollama embeddings** use `EMBED_PROVIDER=ollama`, `EMBED_BASE_URL` and `EMBED_MODEL` for ingestion, retrieval and evaluation. Pull the configured model with `ollama pull nomic-embed-text-v2-moe` when using the default. Keeping the existing embedding model preserves indexed vectors.
+- **Ollama embeddings** use `EMBED_PROVIDER=ollama`, `EMBED_BASE_URL` and `EMBED_MODEL` for ingestion, retrieval and evaluation. Pull the configured model with `ollama pull bge-m3` when using the default. Keeping the existing embedding model preserves indexed vectors.
 - **Chat models** use three independent groups in `backend/.env`. Set `GEN_*` for RAG and direct answers, `QUERY_REWRITE_*` for retrieval query rewriting, and `JUDGE_*` for RAGAS evaluation. Each group has `PROVIDER=openai_compatible`, `BASE_URL` (defaults to `https://openrouter.ai/api/v1`), `API_KEY` and `MODEL`. Supply the key and model ID accepted by each endpoint. For OpenRouter, use the OpenRouter model ID. Set `QUERY_REWRITE_ENABLED=false` to skip rewriting.
 - **ParadeDB** (Postgres with the `vector` and `pg_search` extensions), listening
   on the port set in `.env` (default `56432`). Stand up ParadeDB yourself
   (Docker image `paradedb/paradedb`) and ensure the extensions are available.
-- **Corpus**: the Kubernetes docs mirror under `website-main/content/en/docs`.
-  This directory is gitignored and regenerated from upstream; clone the
-  `kubernetes/website` repo there before reindexing.
+- **Corpus**: obtain the prepared LangChain Core JSONL from the project maintainer. Follow the [ingestion v2 guide](backend/src/ingestion_v2/README.md) to create and populate the index.
 - **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and the selected Jev provider API key (and adjust
   `DB_*` / model names as needed). `.env` is gitignored.
 
 ### Setup & launch
 
 ```powershell
-# From C:\Users\visha\rag. Existing virtualenv and populated database can be reused.
+# From the repository root. An existing virtualenv and populated database can be reused.
 uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 
-# Only for a new database; do not reindex an existing populated database unnecessarily.
+# Create the langchain_rag database first. Run the migration for a new database.
 .\.venv\Scripts\python.exe backend\scripts\apply_migration.py
+
+# Import the prepared JSONL into the empty table using the ingestion v2 guide.
 
 # Terminal 1: FastAPI
 .\.venv\Scripts\python.exe -m uvicorn src.api:app --app-dir backend --host 127.0.0.1 --port 8000
@@ -135,14 +137,14 @@ The [frontend guide](frontend/README.md) covers the chat controls and frontend c
 
 Chat sends the current query only. Displayed conversations reset on refresh; they do not supply model memory. Chat streams pipeline progress, elapsed times, and answer text through `POST /api/query/stream`. Stop cancels waiting in the browser; inference already running on the backend may continue. Sources show actual retrieved chunks for successful RAG answers. DIRECT answers and refused/failed requests have no sources. Document uploads are not included.
 
-`POST /api/query` accepts `{"query":"According to the Kubernetes docs, how do rolling updates work?"}`. It returns the answer, route, request ID, block decision, ordered contexts and both latency metrics. Successful answers use HTTP 200, refusals 403, gateway failures 503, downstream failures 500 and invalid inputs 422. Queries must be nonblank strings of at most 10,000 characters.
+`POST /api/query` accepts `{"query":"According to the LangChain documentation, how do chat models work?"}`. It returns the answer, route, request ID, block decision, ordered contexts and both latency metrics. Successful answers use HTTP 200, refusals 403, gateway failures 503, downstream failures 500 and invalid inputs 422. Queries must be nonblank strings of at most 10,000 characters.
 
 The **Evaluate Answer** action calls `POST /api/evaluate` with the question, answer, and retrieved passages. The question, answer, and each passage are capped at 10,000 characters. Evaluation accepts up to 20 passages totaling at most 60,000 characters. Requests that exceed the limits receive HTTP 422 before scoring.
 
-By default `.env.example` points at `DB_NAME=rag` and `CHUNKS_TABLE=chunks`. To use the prepared LangChain Core corpus, follow the [ingestion v2 guide](backend/src/ingestion_v2/README.md). Use `EMBED_MODEL=bge-m3` for indexing and retrieval. If Jev routing is enabled for that index, describe the LangChain Core documentation in `JEV_KB_DESCRIPTION`.
+By default `.env.example` points at `DB_NAME=langchain_rag` and `CHUNKS_TABLE=chunks`. To use the prepared LangChain Core corpus, follow the [ingestion v2 guide](backend/src/ingestion_v2/README.md). Use `EMBED_MODEL=bge-m3` for indexing and retrieval. If Jev routing is enabled for that index, describe the LangChain Core documentation in `JEV_KB_DESCRIPTION`.
 
 CLI smoke tests (no UI) live under `scripts/`: `run_pipeline.py`,
-`run_pipeline_with_rerank.py`, `run_rag.py`. Evaluation: `run_ragas.py`.
+`run_pipeline_with_rerank.py`, `run_rag.py`. Evaluation: `run_ragas.py --corpus PATH` requires a Markdown corpus root containing `docs/`.
 
 ## Jev settings
 
@@ -156,7 +158,7 @@ Set these in `backend/.env`. Existing environment variables take precedence.
 | `JEV_MODEL` | `jev-1.13` |
 | `JEV_TIMEOUT_SECONDS` | `10`, positive HTTP timeout; no automatic retries |
 | `JEV_BLOCK_THRESHOLD` | `0.5`; block when the Noul probability is strictly greater |
-| `JEV_KB_DESCRIPTION` | Short trusted description of the indexed corpus; default Kubernetes docs |
+| `JEV_KB_DESCRIPTION` | Short trusted description of the indexed corpus; default LangChain Core docs |
 
 `request_block` covers prompt injection, bypass/override attempts, hidden information or secrets, and clearly harmful/disallowed assistance. `retrieval_route` selects RAG or DIRECT using the KB scope. The gateway adapter lives in `backend/src/gateway.py`; the reranker lives in `backend/src/retrieval/reranker.py`.
 
@@ -169,7 +171,7 @@ Configure retrieval depth with `DENSE_TOP_K`, `SPARSE_TOP_K`, and `RRF_TOP_N`. T
 From `backend/`:
 
 ```bash
-python scripts/run_rag.py "According to the Kubernetes docs, how do rolling updates work?"
+python scripts/run_rag.py "According to the LangChain documentation, how do chat models work?"
 python scripts/benchmark_gateway.py --repeat 10 --warmup 1 --output jev-benchmark.jsonl
 python scripts/benchmark_gateway.py --queries queries.txt --repeat 10 --warmup 0 --output cold-start.jsonl
 python -m pytest tests -q
