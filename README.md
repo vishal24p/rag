@@ -118,7 +118,10 @@ uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 # Create the langchain_rag database first. Run the migration for a new database.
 .\.venv\Scripts\python.exe backend\scripts\apply_migration.py
 
-# Import the prepared JSONL into the empty table using the ingestion v2 guide.
+# From backend/, import the prepared JSONL into the empty table.
+cd backend
+..\.venv\Scripts\python.exe -m src.ingestion_v2.index_chunks --file ..\docs\langchain-core-chunks-index-ready.jsonl
+cd ..
 
 # Terminal 1: FastAPI
 .\.venv\Scripts\python.exe -m uvicorn src.api:app --app-dir backend --host 127.0.0.1 --port 8000
