@@ -42,7 +42,7 @@ def _bool_env(name: str, default: bool) -> bool:
 class Settings:
     db_host: str = os.getenv("DB_HOST", "localhost")
     db_port: int = _int_env("DB_PORT", 5432)
-    db_name: str = os.getenv("DB_NAME", "rag")
+    db_name: str = os.getenv("DB_NAME", "langchain_rag")
     db_user: str = os.getenv("DB_USER", "rag")
     db_password: str = os.getenv("DB_PASSWORD", "")
     db_connect_timeout: int = _int_env("DB_CONNECT_TIMEOUT", 5)
@@ -50,7 +50,7 @@ class Settings:
 
     embed_provider: str = os.getenv("EMBED_PROVIDER", "ollama")
     embed_base_url: str = os.getenv("EMBED_BASE_URL", os.getenv("OLLAMA_BASE_URL", "http://localhost:11434"))
-    embed_model: str = os.getenv("EMBED_MODEL", "nomic-embed-text-v2-moe")
+    embed_model: str = os.getenv("EMBED_MODEL", "bge-m3")
     gen_provider: str = os.getenv("GEN_PROVIDER", "openai_compatible")
     gen_base_url: str = os.getenv("GEN_BASE_URL", "https://openrouter.ai/api/v1")
     gen_api_key: str = field(default=os.getenv("GEN_API_KEY", ""), repr=False)
@@ -65,7 +65,7 @@ class Settings:
     jev_model: str = os.getenv("JEV_MODEL", "jev-1.13")
     jev_timeout_seconds: float = float(os.getenv("JEV_TIMEOUT_SECONDS", "10"))
     jev_block_threshold: float = float(os.getenv("JEV_BLOCK_THRESHOLD", "0.5"))
-    jev_kb_description: str = os.getenv("JEV_KB_DESCRIPTION", "Kubernetes documentation")
+    jev_kb_description: str = os.getenv("JEV_KB_DESCRIPTION", "LangChain Core documentation")
     jev_rerank_prompt_path: str = os.getenv(
         "JEV_RERANK_PROMPT_PATH", "prompts/jev_reranker.md",
     )
