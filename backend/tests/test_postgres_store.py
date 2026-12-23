@@ -13,7 +13,7 @@ class FakeCursor:
     def __exit__(self, *exc):
         return False
 
-    def execute(self, sql: str, params: tuple) -> None:
+    def execute(self, sql: str, params: tuple = ()) -> None:
         if sql.strip().upper().startswith("INSERT INTO CHUNKS"):
             row_id = self._store._next_id
             self._store._next_id += 1
@@ -25,6 +25,9 @@ class FakeCursor:
 
     def fetchone(self):
         return self._result
+
+    def fetchall(self):
+        return [self._result] if isinstance(self._result, tuple) else []
 
 
 class FakeConnection:
@@ -70,3 +73,28 @@ def test_insert_chunk_returns_id_and_increments_count():
         mod.connect = original_connect
 
     assert conn._count == 0  # count is a separate query
+
+
+def test_postgres_store_passes_connect_timeout_on_all_calls():
+    from src.storage.postgres_store import PostgresStore
+    import src.storage.postgres_store as mod
+
+    calls: list[dict] = []
+    conn = FakeConnection()
+    store = PostgresStore("postgresql://x", table="chunks")
+
+    def fake_connect(*args, **kwargs):
+        calls.append(kwargs)
+        return conn
+
+    original_connect = mod.connect
+    mod.connect = fake_connect
+    try:
+        store.insert_chunk("doc1", 0, "hello", [0.1, 0.2])
+        store.insert_chunks_many([{"document_id": "doc1", "chunk_index": 1, "content": "world", "embedding": [0.3, 0.4]}])
+        store.count()
+    finally:
+        mod.connect = original_connect
+
+    assert len(calls) == 3
+    assert all(call["connect_timeout"] == 5 for call in calls)

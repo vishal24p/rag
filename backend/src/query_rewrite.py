@@ -16,27 +16,18 @@ import logging
 import re
 import time
 
-from llama_index.core.llms import ChatMessage, MessageRole
+from langchain_core.messages import HumanMessage, SystemMessage
 
 from src.config import settings
 from src.llm.factory import build_rewrite_llm
+from src.prompt_config import prompt_text
 
 log = logging.getLogger(__name__)
 
 _ROLE_PREFIX_RE = re.compile(r"^(assistant|user|system)\s*:\s*", re.IGNORECASE)
 
 
-REWRITE_SYSTEM_PROMPT = (
-    "You are a query rewriter for a Kubernetes documentation RAG system.\n"
-    "Your job: rewrite the user's question into a single, clear,\n"
-    "self-contained search query that will retrieve relevant documentation.\n\n"
-    "Rules:\n"
-    "- Output ONE query only. No explanations, no preamble.\n"
-    "- Keep it concise (under 30 words).\n"
-    "- Preserve the user's core intent.\n"
-    "- Expand abbreviations if they help retrieval.\n"
-    "- Do not add information the user did not ask about.\n"
-)
+REWRITE_SYSTEM_PROMPT = prompt_text("rewrite", "system")
 
 
 def _clean_rewritten_query(text: str) -> str:
@@ -58,7 +49,7 @@ def _clean_rewritten_query(text: str) -> str:
 
 
 class QueryRewriter:
-    """Rewrite a single query via an Ollama LLM call."""
+    """Rewrite a single query via a chat model call."""
 
     def __init__(self, llm=None) -> None:
         self._llm = llm  # injected for tests
@@ -76,23 +67,27 @@ class QueryRewriter:
         t = time.perf_counter()
         try:
             llm = self._get_llm()
-            system_msg = ChatMessage(role=MessageRole.SYSTEM, content=REWRITE_SYSTEM_PROMPT)
-            user_msg = ChatMessage(role=MessageRole.USER, content=query)
-            resp = llm.chat([system_msg, user_msg])
-            rewritten = _clean_rewritten_query(str(resp))
+            resp = llm.invoke([SystemMessage(REWRITE_SYSTEM_PROMPT), HumanMessage(query)])
+            rewritten = _clean_rewritten_query(resp.text)
 
             if not rewritten:
-                log.warning("query rewrite returned empty, using original: %r", query[:80])
+                log.warning(
+                    "query rewrite status=empty-response, using original (%.0f ms)",
+                    (time.perf_counter() - t) * 1000.0,
+                )
                 return query
 
             log.info(
-                "query rewrite: %r -> %r (%.0f ms)",
-                query[:80], rewritten[:80],
+                "query rewrite status=ok (%.0f ms)",
                 (time.perf_counter() - t) * 1000.0,
             )
             return rewritten
-        except Exception as exc:
-            log.warning("query rewrite failed, using original: %s", exc)
+        except Exception:
+            log.warning(
+                "query rewrite status=llm-error, using original (%.0f ms)",
+                (time.perf_counter() - t) * 1000.0,
+                exc_info=True,
+            )
             return query
 
 
@@ -100,7 +95,7 @@ def rewrite_query(query: str, *, rewriter: QueryRewriter | None = None) -> str:
     """Rewrite a single query. Returns the (possibly unchanged) query.
 
     Honors ``settings.query_rewrite_enabled``: when False, the original
-    query is returned without any Ollama call.
+    query is returned without a model call.
     """
     if not settings.query_rewrite_enabled:
         log.debug("query rewrite disabled via QUERY_REWRITE_ENABLED=false; passing query through")

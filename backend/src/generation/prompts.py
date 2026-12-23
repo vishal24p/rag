@@ -11,23 +11,10 @@ from __future__ import annotations
 
 from llama_index.core import PromptTemplate
 
+from src.prompt_config import prompt_text
 
-SYSTEM_PROMPT = (
-    "You are a question-answering assistant.\n"
-    "Answer ONLY using the provided context passages.\n"
-    "If the answer is not in the passages, reply exactly: I don't know.\n"
-    "Do not invent facts. Do not rely on prior knowledge.\n"
-    "Cite sources inline with [n] labels that match the passage labels in the"
-    " user message."
-)
-
-
-QA_TEMPLATE = PromptTemplate(
-    "Passages (each block is labelled; cite sources as [n] where n is the label):\n"
-    "{context}\n\n"
-    "Question:\n{query}\n\n"
-    "Answer in 3-6 sentences with inline citations."
-)
+SYSTEM_PROMPT = prompt_text("rag", "system")
+QA_TEMPLATE = PromptTemplate(prompt_text("rag", "user"))
 
 
 def format_context(chunks: list[dict]) -> str:

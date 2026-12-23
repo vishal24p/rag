@@ -1,6 +1,6 @@
 # RAG over Kubernetes Docs
 
-Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen. Streamlit remains the UI; Ollama generates both grounded RAG answers and DIRECT answers. The gateway requires a Zen API key.
+Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; the configured OpenAI-compatible chat model generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
 
 ## Stack
 
@@ -10,32 +10,33 @@ Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen. St
 | Embeddings | `nomic-embed-text-v2-moe` via Ollama |
 | Semantic Chunker | LlamaIndex `SemanticSplitterNodeParser` |
 | Hybrid Fusion | RRF (Reciprocal Rank Fusion, k=60) |
-| Reranker | `cross-encoder/ms-marco-MiniLM-L-6-v2` |
-| Generator | `minimax-m3:cloud` via Ollama (served by Ollama locally; the `:cloud` tag is just the model name) |
-| Request Gateway | Jev through OpenCode Zen: `request_block` + `retrieval_route` in one request |
+| Reranker | Local BGE cross-encoder (default `BAAI/bge-reranker-v2-m3`) |
+| Generator | LangChain `ChatOpenAI` with the configured generation endpoint |
+| Request Gateway | Jev through OpenCode Zen or Get Jev AI: `request_block` + `retrieval_route` in one request |
 | Eval | RAGAS (faithfulness, answer relevancy, context precision) |
-| UI | Streamlit |
+| API | FastAPI |
+| UI | React + TypeScript + Vite |
 
 ## Architecture
 
-### V1 — Hybrid retrieval
+### V1 â€” Hybrid retrieval
 
-The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked, then answered. No safety gate yet — every query reaches retrieval and the LLM.
+The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked, then answered. No safety gate yet â€” every query reaches retrieval and the LLM.
 
 ![V1 architecture](https://github.com/vishal24p/learning/raw/main/rag/assets/version1-arch.webp)
 
-### Current — Jev gateway
+### Current â€” Jev gateway
 
-Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached Ollama client with its own prompt.
+Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached generation client with its own prompt. QueryService compiles one stateless LangGraph per service: gateway selects blocked refusal, DIRECT generation, or RAG rewrite/retrieval/generation. Gateway failures terminate safely. Retrieve-only requests stop after RAG retrieval or immediately after a DIRECT decision. Each request streams fresh state into its existing QueryResult, preserving partial results, safe errors, request IDs and timings; there is no checkpointing or conversation memory.
 
 ```text
-Query → Jev (request_block + retrieval_route)
-        ├─ blocked → safe refusal
-        ├─ RAG → rewrite → Dense + BM25 → RRF → CrossEncoder → RAG generator
-        └─ DIRECT → same Ollama client + direct prompt
+React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retrieval_route)
+        â”œâ”€ blocked â†’ safe refusal
+        â”œâ”€ RAG â†’ rewrite â†’ Dense + BM25 â†’ RRF â†’ BGE rerank â†’ RAG generator
+        â””â”€ DIRECT â†’ same generation client + direct prompt
 ```
 
-Timeouts, invalid responses and provider failures stop the request with a service error. There is no safety bypass or legacy guard fallback. Jev receives the query and a short KB scope description, never retrieved documents.
+Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, the local BGE model scores the rewritten query against each retrieved chunk. The generator then receives the highest-scoring chunks.
 
 ## Version log
 
@@ -47,8 +48,8 @@ Timeouts, invalid responses and provider failures stop the request with a servic
 
 Chunker: SemanticSplitterNodeParser, buffer 2, breakpoint percentile 95. Tight window plus strict threshold meant splits almost never fired on docs where paragraphs only loosely related. Whole pages stayed glued. Average chunk size: **2,813 chars**.
 
-Retrieval: dense `DENSE_TOP_K` + sparse `SPARSE_TOP_K` → RRF `RRF_TOP_N` →
-cross-encoder rerank → `RERANK_TOP_N` to the LLM. The composite retriever
+Original V1 retrieval: dense `DENSE_TOP_K` + sparse `SPARSE_TOP_K` â†’ RRF `RRF_TOP_N` â†’
+cross-encoder rerank â†’ `RERANK_TOP_N` to the LLM. The composite retriever
 returns both the RRF output and the final reranked context, so callers do not
 run hybrid retrieval twice.
 
@@ -81,56 +82,64 @@ Answer Relevancy  0.386        Answer Relevancy  0.661
 Context Precision 0.333        Context Precision 1.000
 ```
 
-Context precision 0.333 → 1.000. Every chunk in the context window is now relevant. Answer relevancy nearly doubles. Faithfulness drops from 1.000 → 0.889 because the model starts going beyond retrieved context when chunks are tight enough to answer from. Worth the trade-off; answers now answer the question.
+Context precision 0.333 â†’ 1.000. Every chunk in the context window is now relevant. Answer relevancy nearly doubles. Faithfulness drops from 1.000 â†’ 0.889 because the model starts going beyond retrieved context when chunks are tight enough to answer from. Worth the trade-off; answers now answer the question.
 
 ### V2 -- Historical safety gate
 
 A previous version used a local safe/unsafe classifier before retrieval. That implementation has been removed and replaced by the two-decision Jev gateway above.
 
-Retrieval and RAG-generation logic carry over unchanged. The React frontend remains a separate demo; this change does not introduce FastAPI or migrate the UI.
+The current version uses a local BGE cross-encoder for reranking. Hybrid retrieval and RAG generation retain their existing interfaces. React uses the same request service as the CLI and benchmarks, through FastAPI. Streamlit has been retired.
 
 ## Run it
 
 ### Prerequisites
 
 - **Python 3.11+** in a virtualenv (`python -m venv .venv`).
-  - Install Python packages with `pip install -r requirements.txt`. See
+  - Install Python packages with `pip install -r backend/requirements.txt` from the repository root. See
     [`requirements.md`](backend/requirements.md) for the package inventory and
     non-Python prerequisites.
-- **Ollama** running on `http://localhost:11434`, with these models pulled:
-  - `ollama pull nomic-embed-text-v2-moe` (embeddings)
-  - `ollama pull minimax-m3:cloud` (generator)
-  - `ollama pull glm-4.7:cloud` (RAGAS judge; only needed for evaluation)
+- **Ollama embeddings** use `EMBED_PROVIDER=ollama`, `EMBED_BASE_URL` and `EMBED_MODEL` for ingestion, retrieval and evaluation. Pull the configured model with `ollama pull nomic-embed-text-v2-moe` when using the default. Keeping the existing embedding model preserves indexed vectors.
+- **Chat models** use three independent groups in `backend/.env`. Set `GEN_*` for RAG and direct answers, `QUERY_REWRITE_*` for retrieval query rewriting, and `JUDGE_*` for RAGAS evaluation. Each group has `PROVIDER=openai_compatible`, `BASE_URL` (defaults to `https://openrouter.ai/api/v1`), `API_KEY` and `MODEL`. Supply the key and model ID accepted by each endpoint. For OpenRouter, use the OpenRouter model ID. Set `QUERY_REWRITE_ENABLED=false` to skip rewriting.
 - **ParadeDB** (Postgres with the `vector` and `pg_search` extensions), listening
   on the port set in `.env` (default `56432`). Stand up ParadeDB yourself
   (Docker image `paradedb/paradedb`) and ensure the extensions are available.
 - **Corpus**: the Kubernetes docs mirror under `website-main/content/en/docs`.
   This directory is gitignored and regenerated from upstream; clone the
   `kubernetes/website` repo there before reindexing.
-- **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and `JEV_API_KEY` (and adjust
+- **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and the selected Jev provider API key (and adjust
   `DB_*` / model names as needed). `.env` is gitignored.
 
 ### Setup & launch
 
-```bash
-# 0. Install Python dependencies.
-cd backend
-pip install -r requirements.txt
+```powershell
+# From C:\Users\visha\rag. Existing virtualenv and populated database can be reused.
+uv pip install --python .venv\Scripts\python.exe -r backend\requirements.txt
 
-# 1. Create + migrate the schema from the committed migration.
-python scripts/apply_migration.py
+# Only for a new database; do not reindex an existing populated database unnecessarily.
+.\.venv\Scripts\python.exe backend\scripts\apply_migration.py
 
-# 2. Populate the configured chunks table from your corpus.
-#    Some local checkouts include an ignored reindex helper; use it only if present.
+# Terminal 1: FastAPI
+.\.venv\Scripts\python.exe -m uvicorn src.api:app --app-dir backend --host 127.0.0.1 --port 8000
 
-# 3. Open the Streamlit UI (sets PYTHONPATH, launches http://localhost:8501).
-run_ui.cmd          # Windows
-#   or: python scripts/run_ui.py
+# Terminal 2: React
+cd frontend
+npm install
+npm run dev
 ```
 
-By default `.env.example` points at the committed schema (`DB_NAME=rag`,
-`CHUNKS_TABLE=chunks`). If you keep a local-only v2 reindex helper, it can target
-`rag_v2` / `chunks_v2`; set `.env` to those names after that local table exists.
+The install command uses `uv`, which works with a virtualenv that has no `pip` module. A conventional pip-enabled virtualenv can instead use `.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt`.
+
+Open http://127.0.0.1:5173. Node 22.18+ is required for frontend tests. Vite proxies `/api` to port 8000; the browser never receives the Zen key. API liveness is at http://127.0.0.1:8000/api/health and interactive API docs are at http://127.0.0.1:8000/docs. This setup serves the UI locally; production hosting is outside this version.
+
+The [frontend guide](frontend/README.md) covers the chat controls and frontend checks.
+
+Chat sends the current query only. Displayed conversations reset on refresh; they do not supply model memory. Chat streams pipeline progress, elapsed times, and answer text through `POST /api/query/stream`. Stop cancels waiting in the browser; inference already running on the backend may continue. Sources show actual retrieved chunks for successful RAG answers. DIRECT answers and refused/failed requests have no sources. Document uploads are not included.
+
+`POST /api/query` accepts `{"query":"According to the Kubernetes docs, how do rolling updates work?"}`. It returns the answer, route, request ID, block decision, ordered contexts and both latency metrics. Successful answers use HTTP 200, refusals 403, gateway failures 503, downstream failures 500 and invalid inputs 422. Queries must be nonblank strings of at most 10,000 characters.
+
+The **Evaluate Answer** action calls `POST /api/evaluate` with the question, answer, and retrieved passages. The question, answer, and each passage are capped at 10,000 characters. Evaluation accepts up to 20 passages totaling at most 60,000 characters. Requests that exceed the limits receive HTTP 422 before scoring.
+
+By default `.env.example` points at `DB_NAME=rag` and `CHUNKS_TABLE=chunks`. To use the prepared LangChain Core corpus, follow the [ingestion v2 guide](backend/src/ingestion_v2/README.md). Use `EMBED_MODEL=bge-m3` for indexing and retrieval. If Jev routing is enabled for that index, describe the LangChain Core documentation in `JEV_KB_DESCRIPTION`.
 
 CLI smoke tests (no UI) live under `scripts/`: `run_pipeline.py`,
 `run_pipeline_with_rerank.py`, `run_rag.py`. Evaluation: `run_ragas.py`.
@@ -141,6 +150,7 @@ Set these in `backend/.env`. Existing environment variables take precedence.
 
 | Name | Default / meaning |
 |---|---|
+| `JEV_ROUTING_ENABLED` | `true`; accepts case-insensitive `true` or `false`, rejects other values |
 | `JEV_API_KEY` | Your OpenCode Zen key; empty stops requests safely |
 | `JEV_API_URL` | `https://opencode.ai/zen/v1/systemone` |
 | `JEV_MODEL` | `jev-1.13` |
@@ -148,7 +158,11 @@ Set these in `backend/.env`. Existing environment variables take precedence.
 | `JEV_BLOCK_THRESHOLD` | `0.5`; block when the Noul probability is strictly greater |
 | `JEV_KB_DESCRIPTION` | Short trusted description of the indexed corpus; default Kubernetes docs |
 
-`request_block` covers prompt injection, bypass/override attempts, hidden information or secrets, and clearly harmful/disallowed assistance. `retrieval_route` selects RAG or DIRECT using the KB scope. The adapter in `backend/src/gateway.py` is the only provider-specific module. Existing RAG prompts and the cached Ollama factory stay unchanged.
+`request_block` covers prompt injection, bypass/override attempts, hidden information or secrets, and clearly harmful/disallowed assistance. `retrieval_route` selects RAG or DIRECT using the KB scope. The gateway adapter lives in `backend/src/gateway.py`; the reranker lives in `backend/src/retrieval/reranker.py`.
+
+Set `JEV_ROUTING_ENABLED=false` to skip Jev block and route decisions and send every query through RAG, including requests Jev would block. Rewriting, retrieval, generation and retrieve-only behavior stay the same; block score and Jev decision time remain unset. Local BGE reranking still runs. Restart the backend after changes.
+
+Configure retrieval depth with `DENSE_TOP_K`, `SPARSE_TOP_K`, and `RRF_TOP_N`. The local cross-encoder loads on the first request with candidates, scores them using `RERANKER_MODEL`, and returns up to `RERANK_TOP_N` chunks. Application prompts live in [backend/prompts/prompts.yaml](backend/prompts/prompts.yaml).
 
 ## Latency benchmark
 
@@ -161,10 +175,17 @@ python scripts/benchmark_gateway.py --queries queries.txt --repeat 10 --warmup 0
 python -m pytest tests -q
 ```
 
-Raw-score reranker tests expect `RERANK_USE_SOFTMAX=false`. Set it in the test process environment when your local `.env` enables softmax; no production settings need changing.
+Reranker tests use a test double for the local model.
 
-Query files contain one query per line. The runner reuses loaded components like Streamlit and groups median/p95 by phase, actual route and outcome. Warmup rounds are excluded. With `--warmup 0`, the first round is labeled `startup` and summarized separately from subsequent `measured` rounds. Process startup does not guarantee a cold Ollama model; it may already be loaded by another client.
+Query files contain one query per line. The runner reuses loaded components and groups median/p95 by phase, actual route and outcome. Warmup rounds are excluded. With `--warmup 0`, the first round is labeled `startup` and summarized separately from subsequent `measured` rounds. Process startup does not guarantee a cold Ollama model; it may already be loaded by another client.
 
-Each request logs its ID, block score/decision, route, failures, `jev_decision_ms` and `total_request_ms`. Total timing spans request service entry through answer/refusal/failure completion, including Jev and model initialization; it excludes UI rendering. Benchmark JSONL omits query text, answers and credentials.
+Each request logs its ID, block score/decision, route, failures, `jev_decision_ms` and `total_request_ms`. Total timing spans request service entry through answer/refusal/failure completion, including Jev and model initialization; it excludes HTTP queueing, serialization, browser/network time and UI rendering. Benchmark JSONL omits query text, answers and credentials.
 
 Compare equivalent RAG queries against a saved existing-pipeline baseline; report DIRECT separately because it intentionally skips retrieval. A live baseline could not be captured during implementation: local Ollama and ParadeDB were unavailable. No live performance improvement is claimed. Run benchmarks with the Zen key and backend services configured.
+
+
+### Gateway provider selection and backend logs
+
+Set `JEV_PROVIDER=1` for OpenCode (default), using `JEV_API_KEY`, `JEV_API_URL` and `JEV_MODEL`. Set `JEV_PROVIDER=2` for Get Jev AI, using `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` (default `https://api.getjevai.com/v1/decisions`). Routing uses that selection without automatic fallback or retry. Get Jev AI uses its own model and receives no model selector. `JEV_TIMEOUT_SECONDS` controls the gateway timeout. Restart the backend after changes.
+
+Backend diagnostics appear in the Uvicorn terminal and append to the gitignored `backend/backend.log` by default. Set `LOG_TO_FILE=false` for terminal-only logging. Environment values ending in `_API_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are masked.

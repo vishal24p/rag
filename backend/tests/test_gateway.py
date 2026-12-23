@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import httpx
 import pytest
 
@@ -8,12 +10,18 @@ def response(score=0.1, route="RAG"):
     return {"answers": {"request_block": {"type": "noul", "noul": score}, "retrieval_route": {"type": "choice", "choice": route, "confidence": 0.9, "probabilities": {"RAG": 0.9, "DIRECT": 0.1}}}}
 
 
+@pytest.fixture(autouse=True)
+def opencode_settings(monkeypatch):
+    import src.gateway as module
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_provider="1"))
+
+
 def provider(payload, captured=None):
     def handle(request):
         if captured is not None:
             captured.append(request)
         return httpx.Response(200, json=payload)
-    return OpenCodeJevProvider(api_key="test-key", transport=httpx.MockTransport(handle))
+    return OpenCodeJevProvider(api_key="test-key", model="jev-1.13", transport=httpx.MockTransport(handle))
 
 
 def test_single_request_two_questions_original_state():
@@ -100,3 +108,47 @@ def test_tied_probabilities_allow_either_choice():
     payload = response(route="DIRECT")
     payload["answers"]["retrieval_route"]["probabilities"] = {"RAG": 0.5, "DIRECT": 0.5}
     assert OpenCodeJevProvider.parse_response(payload).retrieval_route == "DIRECT"
+
+
+def test_getjevai_uses_own_endpoint_key_and_no_model(monkeypatch):
+    import json
+    import src.gateway as module
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_provider="2", jev_api_key="wrong-key", getjevai_api_key="getjevai-key", getjevai_api_url="https://getjevai.test/v1/decisions"))
+    calls = []
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(200, json=response())
+    decision = OpenCodeJevProvider(transport=httpx.MockTransport(handle)).decide("original query")
+    assert decision.retrieval_route == "RAG"
+    assert len(calls) == 1
+    assert str(calls[0].url) == "https://getjevai.test/v1/decisions"
+    assert calls[0].headers["Authorization"] == "Bearer getjevai-key"
+    assert "model" not in json.loads(calls[0].content)
+
+
+@pytest.mark.parametrize("selected", ["1", "2"])
+def test_selected_missing_key_never_falls_back(monkeypatch, selected):
+    import src.gateway as module
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_provider=selected, jev_api_key="" if selected == "1" else "other-key", getjevai_api_key="" if selected == "2" else "other-key"))
+    calls = []
+    with pytest.raises(GatewayError, match="gateway-missing-key"):
+        OpenCodeJevProvider(transport=httpx.MockTransport(lambda request: calls.append(request))).decide("q")
+    assert calls == []
+
+
+def test_getjevai_http_failure_raw_logs_and_no_fallback(monkeypatch, caplog):
+    import logging
+    import src.gateway as module
+    monkeypatch.setattr(module, "settings", replace(module.settings, jev_provider="2", getjevai_api_key="selected-key"))
+    calls = []
+    def handle(request):
+        calls.append(request)
+        return httpx.Response(429, text='{"error":"credits exhausted"}', headers={"Retry-After": "42"})
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(GatewayError, match="gateway-http-error"):
+            OpenCodeJevProvider(transport=httpx.MockTransport(handle)).decide("q")
+    assert len(calls) == 1
+    assert "credits exhausted" in caplog.text
+    assert "42" in caplog.text
+    assert any(record.exc_info for record in caplog.records)
+    assert "selected-key" not in caplog.text

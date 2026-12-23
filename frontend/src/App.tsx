@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  ChevronRight,
   Copy,
   Moon,
   Sun,
   Plus,
   Search,
   Square,
-  ThumbsDown,
-  ThumbsUp,
 } from "lucide-react";
 import { BotAvatar } from "bot-avatars";
 import { Button } from "@/components/ui/button";
@@ -44,56 +43,79 @@ import {
   PromptInputActions,
   PromptInputTextarea,
 } from "@/components/prompt-kit/prompt-input";
-import {
-  documents,
-  openingAnswer,
-  openingQuestion,
-  createDemoAnswer,
-  validPrompt,
-} from "@/lib/demo";
+import { sendEvaluation, sendQuery, validPrompt, type EvaluationResponse, type QueryResponse, type QueryStep } from "@/lib/api";
 type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
   stopped?: boolean;
-  feedback?: "up" | "down";
+  result?: QueryResponse;
+  error?: boolean;
+  query?: string;
+  evaluation?: "running" | EvaluationResponse;
+  steps?: QueryStep[];
 };
 type Thread = { id: string; title: string; messages: ChatMessage[] };
-const initialThreads: Thread[] = [
-  { id: "welcome", title: "New conversation", messages: [] },
-  {
-    id: "launch",
-    title: "Q4 launch priorities",
-    messages: [
-      { id: "q1", role: "user", text: openingQuestion },
-      { id: "a1", role: "assistant", text: openingAnswer },
-    ],
-  },
-  {
-    id: "research",
-    title: "What our customers need",
-    messages: [
-      {
-        id: "q2",
-        role: "user",
-        text: "Compare the strategy with customer research.",
-      },
-      {
-        id: "a2",
-        role: "assistant",
-        text: createDemoAnswer("compare research"),
-      },
-    ],
-  },
-  {
-    id: "risks",
-    title: "Roadmap & dependencies",
-    messages: [
-      { id: "q3", role: "user", text: "What are the biggest launch risks?" },
-      { id: "a3", role: "assistant", text: createDemoAnswer("risks") },
-    ],
-  },
-];
+const initialThreads: Thread[] = [{ id: "welcome", title: "New conversation", messages: [] }];
+type PendingRequest = { threadId: string; messageId: string; controller: AbortController };
+
+function RunningStepTime() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const started = performance.now();
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return <span aria-hidden="true">{formatDuration(seconds * 1000)}</span>;
+}
+
+function formatDuration(ms: number) {
+  if (ms < 1) return "<1 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+function PipelineTimings({ steps, pending, result }: {
+  steps: QueryStep[];
+  pending: boolean;
+  result?: QueryResponse;
+}) {
+  const running = steps.find(step => step.status === "running");
+  const last = steps.at(-1);
+  const label = pending ? running?.step ?? "Finishing request…"
+    : last?.status === "failed" ? `${last.step} failed`
+      : last?.status === "running" ? `${last.step} interrupted` : "Response timing";
+  return (
+    <details className="pipeline-timings">
+      <summary>
+        <ChevronRight className="pipeline-chevron" aria-hidden="true" />
+        <span role={pending ? "status" : undefined}>{label}</span>
+        {pending && running ? <RunningStepTime key={running.step} />
+          : result ? <span>{formatDuration(result.total_request_ms)} total</span> : null}
+      </summary>
+      <dl className="pipeline-breakdown" aria-label="Pipeline timings">
+        {steps.map(step => (
+          <div key={step.step}>
+            <dt>{step.step}</dt>
+            <dd>{step.status === "running" ? pending ? "Running" : "Interrupted"
+              : `${step.status === "failed" ? "Failed · " : ""}${formatDuration(step.elapsed_ms)}`}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
+
+function errorHeading(code?: string | null): string {
+  if (!code) return "Request failed";
+  if (code.startsWith("gateway-")) return "Gateway unavailable";
+  const labels: Record<string, string> = {
+    "database-error": "Database unavailable",
+    "retrieval-error": "Retrieval failed",
+    "generation-error": "Generation failed",
+  };
+  return labels[code] ?? "Request failed";
+}
 function ChatApp() {
   const { setOpenMobile } = useSidebar();
   const [dark, setDark] = useState(() =>
@@ -116,17 +138,14 @@ function ChatApp() {
     }
   }
   const [threads, setThreads] = useState<Thread[]>(initialThreads);
-  const [activeId, setActiveId] = useState("launch");
+  const [activeId, setActiveId] = useState("welcome");
   const [input, setInput] = useState("");
   const [toast, setToast] = useState("");
   const [search, setSearch] = useState("");
   const [searching, setSearching] = useState(false);
-  const [stream, setStream] = useState<{
-    threadId: string;
-    messageId: string;
-    text: string;
-  } | null>(null);
-  const generating = useRef(false);
+  const [pending, setPending] = useState<PendingRequest | null>(null);
+  const requestRef = useRef<PendingRequest | null>(null);
+  const evaluationRef = useRef(new Set<string>());
   const composerRef = useRef<HTMLDivElement>(null);
   const active = threads.find(thread => thread.id === activeId)!;
 
@@ -135,53 +154,22 @@ function ChatApp() {
     const timer = setTimeout(() => setToast(""), 3500);
     return () => clearTimeout(timer);
   }, [toast]);
-  useEffect(() => {
-    if (!stream) return;
-    let cursor = 0;
-    const timer = setInterval(() => {
-      cursor = Math.min(cursor + 18, stream.text.length);
-      const text = stream.text.slice(0, cursor);
-      setThreads(prev =>
-        prev.map(thread =>
-          thread.id === stream.threadId
-            ? {
-                ...thread,
-                messages: thread.messages.map(message =>
-                  message.id === stream.messageId
-                    ? { ...message, text }
-                    : message
-                ),
-              }
-            : thread
-        )
-      );
-      if (cursor === stream.text.length) {
-        clearInterval(timer);
-        generating.current = false;
-        setStream(null);
-      }
-    }, 22);
-    return () => clearInterval(timer);
-  }, [stream]);
+  useEffect(() => () => {
+    requestRef.current?.controller.abort();
+    requestRef.current = null;
+  }, []);
 
   function stop() {
-    if (stream)
-      setThreads(prev =>
-        prev.map(thread =>
-          thread.id === stream.threadId
-            ? {
-                ...thread,
-                messages: thread.messages.map(message =>
-                  message.id === stream.messageId
-                    ? { ...message, stopped: true }
-                    : message
-                ),
-              }
-            : thread
-        )
-      );
-    generating.current = false;
-    setStream(null);
+    const request = requestRef.current;
+    if (!request) return;
+    requestRef.current = null;
+    request.controller.abort();
+    setPending(null);
+    setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+      ...thread,
+      messages: thread.messages.map(message => message.id === request.messageId
+        ? { ...message, stopped: true } : message),
+    } : thread));
   }
   function switchThread(id: string) {
     stop();
@@ -203,53 +191,84 @@ function ChatApp() {
       composerRef.current?.querySelector("textarea")?.focus()
     );
   }
-  function submit() {
-    if (!validPrompt(input) || generating.current) return;
-    generating.current = true;
-    const text = input.trim();
+  async function submit() {
+    if (!validPrompt(input) || requestRef.current) return;
+    const text = input;
     const messageId = crypto.randomUUID();
-    const response = createDemoAnswer(text);
-    setThreads(prev =>
-      prev.map(thread =>
-        thread.id === activeId
-          ? {
-              ...thread,
-              title: thread.messages.length ? thread.title : text.slice(0, 38),
-              messages: [
-                ...thread.messages,
-                {
-                  id: crypto.randomUUID(),
-                  role: "user",
-                  text,
-                },
-                { id: messageId, role: "assistant", text: "" },
-              ],
-            }
-          : thread
-      )
-    );
+    const request = { threadId: activeId, messageId, controller: new AbortController() };
+    requestRef.current = request;
+    setPending(request);
+    setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+      ...thread,
+      title: thread.messages.length ? thread.title : text.trim().slice(0, 38),
+      messages: [...thread.messages,
+        { id: crypto.randomUUID(), role: "user", text },
+        { id: messageId, role: "assistant", text: "", query: text }],
+    } : thread));
     setInput("");
-    setStream({ threadId: activeId, messageId, text: response });
+    try {
+      const result = await sendQuery(text, request.controller.signal, step => {
+        if (requestRef.current !== request) return;
+        setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+          ...thread,
+          messages: thread.messages.map(message => {
+            if (message.id !== messageId) return message;
+            const steps = message.steps ?? [];
+            return { ...message, steps: steps.some(item => item.step === step.step)
+              ? steps.map(item => item.step === step.step ? step : item) : [...steps, step] };
+          }),
+        } : thread));
+      }, delta => {
+        if (requestRef.current !== request) return;
+        setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+          ...thread,
+          messages: thread.messages.map(message => message.id === messageId
+            ? { ...message, text: message.text + delta } : message),
+        } : thread));
+      });
+      if (requestRef.current !== request || request.controller.signal.aborted) return;
+      setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+        ...thread,
+        messages: thread.messages.map(message => message.id === request.messageId
+          ? { ...message, text: result.answer?.replace(/^\s*assistant\s*:\s*/i, "") ?? "No answer returned.", result } : message),
+      } : thread));
+    } catch (error) {
+      if (requestRef.current !== request || request.controller.signal.aborted) return;
+      setThreads(prev => prev.map(thread => thread.id === request.threadId ? {
+        ...thread,
+        messages: thread.messages.map(message => message.id === request.messageId
+          ? { ...message, text: error instanceof Error ? error.message : "The request failed. Please try again.", error: true }
+          : message),
+      } : thread));
+    } finally {
+      // An old response must never clear a newer request's loading state.
+      if (requestRef.current === request) {
+        requestRef.current = null;
+        setPending(null);
+      }
+    }
   }
-  function updateFeedback(id: string, feedback: "up" | "down") {
-    setThreads(prev =>
-      prev.map(thread =>
-        thread.id === activeId
-          ? {
-              ...thread,
-              messages: thread.messages.map(message =>
-                message.id === id
-                  ? {
-                      ...message,
-                      feedback:
-                        message.feedback === feedback ? undefined : feedback,
-                    }
-                  : message
-              ),
-            }
-          : thread
-      )
-    );
+  async function evaluateAnswer(threadId: string, messageId: string) {
+    const message = threads.find(thread => thread.id === threadId)?.messages.find(row => row.id === messageId);
+    const result = message?.result;
+    if (!message?.query || message.stopped || message.error || result?.status !== "ok" ||
+      result.route !== "RAG" || result.blocked || !result.answer?.trim() ||
+      message.evaluation || evaluationRef.current.has(messageId)) return;
+    // Claim before awaiting or rendering, so two clicks cannot start two requests.
+    evaluationRef.current.add(messageId);
+    const update = (evaluation: "running" | EvaluationResponse) => setThreads(prev => prev.map(thread => thread.id === threadId ? {
+      ...thread,
+      messages: thread.messages.map(row => row.id === messageId ? { ...row, evaluation } : row),
+    } : thread));
+    update("running");
+    try {
+      update(await sendEvaluation({
+        query: message.query, answer: result.answer,
+        contexts: result.contexts.map(chunk => chunk.content),
+      }));
+    } catch {
+      update({ faithfulness: null, answer_relevancy: null, context_precision: null });
+    }
   }
   async function copy(text: string) {
     try {
@@ -265,7 +284,7 @@ function ChatApp() {
         key={activeId}
         value={input}
         onValueChange={setInput}
-        isLoading={!!stream}
+        isLoading={!!pending}
         onSubmit={submit}
         className="w-full max-w-(--breakpoint-md)"
       >
@@ -273,22 +292,22 @@ function ChatApp() {
           className="dark:bg-transparent"
           placeholder="Ask me anything..."
           aria-label="Ask your knowledge"
-          disabled={!!stream}
+          disabled={!!pending}
         />
         <PromptInputActions className="justify-end pt-2">
           <PromptInputAction
-            tooltip={stream ? "Stop generation" : "Send message"}
+            tooltip={pending ? "Cancel waiting" : "Send message"}
           >
             <Button
               type="button"
               variant="default"
               size="icon"
               className="h-8 w-8 rounded-full"
-              disabled={!stream && !validPrompt(input)}
-              aria-label={stream ? "Stop response" : "Send message"}
-              onClick={stream ? stop : submit}
+              disabled={!pending && !validPrompt(input)}
+              aria-label={pending ? "Cancel waiting" : "Send message"}
+              onClick={pending ? stop : submit}
             >
-              {stream ? (
+              {pending ? (
                 <Square className="size-5 fill-current" />
               ) : (
                 <ArrowUp className="size-5" />
@@ -387,14 +406,14 @@ function ChatApp() {
           <div className="transcript">
             <MessageScrollerProvider
               key={activeId}
-              autoScroll={!!stream}
+              autoScroll={!!pending}
               defaultScrollPosition="start"
             >
               <MessageScroller className="h-full">
                 <MessageScrollerViewport>
                   <MessageScrollerContent
                     className="transcript-content"
-                    aria-busy={!!stream}
+                    aria-busy={!!pending}
                   >
                     {active.messages.length === 0 && (
                       <div className="empty-chat">
@@ -424,7 +443,7 @@ function ChatApp() {
                             <div className="bot-avatar">
                               <BotAvatar
                                 type="clover"
-                                paused={stream?.messageId !== message.id}
+                                paused={pending?.messageId !== message.id}
                                 size={32}
                                 theme={dark ? "dark" : "light"}
                                 interactive={false}
@@ -433,32 +452,43 @@ function ChatApp() {
                               />
                             </div>
                             <div className="assistant-body">
+                              {(message.error || message.result?.status === "error") && <p role="alert">{errorHeading(message.result?.error)}</p>}
+                              {message.result?.status === "blocked" && <p role="status">Request refused</p>}
+                              {!!message.steps?.length && (
+                                <PipelineTimings steps={message.steps} result={message.result}
+                                  pending={pending?.messageId === message.id} />
+                              )}
                               {message.text ? (
                                 <MessageResponse
-                                  isAnimating={stream?.messageId === message.id}
+                                  isAnimating={pending?.messageId === message.id && !message.result}
                                 >
                                   {message.text}
                                 </MessageResponse>
                               ) : message.stopped ? (
-                                <p>No response generated.</p>
-                              ) : null}
-                              {stream?.messageId !== message.id &&
-                                message.text && (
+                                <p>Waiting cancelled.</p>
+                              ) : pending?.messageId === message.id && !message.steps?.length ? <p role="status">Starting request…</p> : null}
+                              {message.result && (
+                                <p className="text-xs text-muted-foreground mt-2">
+                                  Route: {message.result.route ?? "unavailable"}
+                                  {!message.steps?.length && ` · Total: ${formatDuration(message.result.total_request_ms)}`}
+                                </p>
+                              )}
+                              {message.result?.status === "ok" && message.result.route === "RAG" &&
+                                message.result.contexts.length > 0 && (
                                   <div
                                     className="citations"
                                     aria-label="Answer sources"
                                   >
                                     <span>Sources</span>
-                                    {documents.map((doc, i) => (
-                                      <Source key={doc.id}>
+                                    {message.result.contexts.map((chunk, i) => (
+                                      <Source key={chunk.chunk_id}>
                                         <SourceTrigger
                                           label={i + 1}
-                                          title={doc.name}
+                                          title={`Chunk ${chunk.chunk_id}`}
                                         />
                                         <SourceContent
-                                          title={doc.name}
-                                          description={doc.excerpt}
-                                          page={doc.page}
+                                          title={`Chunk ${chunk.chunk_id}`}
+                                          description={chunk.content}
                                         />
                                       </Source>
                                     ))}
@@ -466,10 +496,32 @@ function ChatApp() {
                                 )}
                               {message.stopped && (
                                 <p className="stopped-label">
-                                  Response stopped
+                                  Browser waiting cancelled; server processing may continue.
                                 </p>
                               )}
-                              <div
+                              {message.result?.status === "ok" && message.result.route === "RAG" &&
+                                !message.result.blocked && !!message.result.answer?.trim() &&
+                                !message.stopped && !message.error && message.query && (
+                                  <div className="mt-2" aria-live="polite">
+                                    {!message.evaluation || message.evaluation === "running" ? (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={message.evaluation === "running"}
+                                        onClick={() => evaluateAnswer(active.id, message.id)}
+                                      >
+                                        {message.evaluation === "running" ? "Evaluating..." : "Evaluate Answer"}
+                                      </Button>
+                                    ) : (
+                                      <dl className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                                        <div><dt>Faithfulness</dt><dd>{message.evaluation.faithfulness?.toFixed(3) ?? "N/A"}</dd></div>
+                                        <div><dt>Answer relevancy</dt><dd>{message.evaluation.answer_relevancy?.toFixed(3) ?? "N/A"}</dd></div>
+                                        <div><dt>Context precision</dt><dd>{message.evaluation.context_precision?.toFixed(3) ?? "N/A"}</dd></div>
+                                      </dl>
+                                    )}
+                                  </div>
+                                )}
+                              {message.result?.status === "ok" && <div
                                 className={`message-actions ${index === active.messages.length - 1 ? "last-actions" : ""}`}
                               >
                                 <MessageAction
@@ -479,37 +531,7 @@ function ChatApp() {
                                 >
                                   <Copy className="size-4" />
                                 </MessageAction>
-                                <MessageAction
-                                  tooltip="Upvote"
-                                  label="Helpful answer"
-                                  aria-pressed={message.feedback === "up"}
-                                  onClick={() =>
-                                    updateFeedback(message.id, "up")
-                                  }
-                                  className={
-                                    message.feedback === "up"
-                                      ? "feedback-selected"
-                                      : ""
-                                  }
-                                >
-                                  <ThumbsUp className="size-4" />
-                                </MessageAction>
-                                <MessageAction
-                                  tooltip="Downvote"
-                                  label="Unhelpful answer"
-                                  aria-pressed={message.feedback === "down"}
-                                  onClick={() =>
-                                    updateFeedback(message.id, "down")
-                                  }
-                                  className={
-                                    message.feedback === "down"
-                                      ? "feedback-selected"
-                                      : ""
-                                  }
-                                >
-                                  <ThumbsDown className="size-4" />
-                                </MessageAction>
-                              </div>
+                              </div>}
                             </div>
                           </div>
                         )}

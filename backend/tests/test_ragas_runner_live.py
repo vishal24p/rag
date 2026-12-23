@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 import sys
 from types import SimpleNamespace
+
+import pytest
 
 
 if importlib.util.find_spec("ragas") is None:
@@ -136,7 +139,8 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
             gen_model="generator",
             judge_model="judge",
             embed_model="embeddings",
-            rerank_model="reranker",
+            reranker_model="test/custom-reranker",
+            jev_api={"name": "Get Jev AI", "model": None},
         ),
     )
 
@@ -158,7 +162,8 @@ def test_live_ragas_captures_actual_answer_relevancy_outputs_and_details(monkeyp
         "generator": "generator",
         "judge_llm": "judge",
         "evaluation_embeddings": "embeddings",
-        "reranker": "reranker",
+        "reranker": "test/custom-reranker",
+        "jev_provider": "Get Jev AI",
     }
 
 
@@ -197,3 +202,49 @@ def test_answer_relevancy_trace_shows_cosines_and_noncommittal_penalty():
     assert trace["cosine_average"] == 0.7
     assert trace["noncommittal_penalty_applied"] is False
     assert trace["final_score"] == 0.7
+
+
+def test_evaluate_pipeline_logs_progress_without_private_content(monkeypatch, caplog):
+    monkeypatch.setattr(
+        ragas_runner, "run_rag_pipeline",
+        lambda query, conn: (["PRIVATE_CHUNK"], "PRIVATE_ANSWER"),
+    )
+    monkeypatch.setattr(ragas_runner, "build_judge_embeddings", lambda: object())
+    scores = _FakeResult()
+    scores.scores = [dict.fromkeys(ragas_runner.METRIC_NAMES, 0.8)]
+    monkeypatch.setattr(ragas_runner, "evaluate", lambda **kwargs: scores)
+    caplog.set_level(logging.DEBUG, logger=ragas_runner.__name__)
+
+    result = ragas_runner.evaluate_pipeline(
+        [{"id": 7, "question": "PRIVATE_QUESTION"}], "PRIVATE_CREDENTIAL", object(),
+    )
+
+    assert result["per_row"][0]["question"] == "PRIVATE_QUESTION"
+    assert "id=7" in caplog.text
+    assert "PRIVATE_" not in caplog.text
+
+
+def test_scoring_failure_logs_traceback_and_keeps_unavailable_scores(monkeypatch, caplog):
+    failure = RuntimeError("judge provider unavailable")
+    def fail(**kwargs):
+        raise failure
+    monkeypatch.setattr(ragas_runner, "evaluate", fail)
+
+    result = ragas_runner.score_with_ragas("question", [], "answer", object(), object())
+
+    assert all(value is None for value in result["mean"].values())
+    assert "judge provider unavailable" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)
+
+
+def test_answer_relevancy_trace_failure_logs_original_traceback(caplog):
+    failure = RuntimeError("embedding provider unavailable")
+    def fail(query):
+        raise failure
+    embeddings = SimpleNamespace(embed_query=fail)
+
+    trace = ragas_runner._answer_relevancy_trace("q", ["generated"], [0], embeddings)
+
+    assert trace["final_score"] is None
+    assert "embedding provider unavailable" in caplog.text
+    assert any(record.exc_info and record.exc_info[1] is failure for record in caplog.records)

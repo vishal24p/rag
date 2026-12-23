@@ -47,7 +47,7 @@ def main() -> int:
     print(f"\n[query] {original_query}")
     print(f"[cfg] model={settings.gen_model} temp={settings.gen_temperature} "
           f"max_tokens={settings.gen_max_tokens} "
-          f"jev_model={settings.jev_model} "
+          f"jev_model={(settings.jev_api['model'] or 'typesafe/jev-1.13')} "
           f"query_rewrite={'on' if settings.query_rewrite_enabled else 'off'} "
           f"query_rewrite_model={settings.query_rewrite_model}")
 

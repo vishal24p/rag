@@ -10,14 +10,12 @@ Behavior contract:
 from __future__ import annotations
 
 import importlib
+import logging
+
+import pytest
 
 
-class _FakeChatResp:
-    def __init__(self, text: str) -> None:
-        self.text = text
-
-    def __str__(self) -> str:
-        return self.text
+from langchain_core.messages import AIMessage
 
 
 class _FakeLLM:
@@ -25,17 +23,16 @@ class _FakeLLM:
         self.response = response
         self.calls: list[list] = []
 
-    def chat(self, messages):
+    def invoke(self, messages):
         self.calls.append(messages)
         if isinstance(self.response, Exception):
             raise self.response
-        return _FakeChatResp(self.response)
+        return AIMessage(content=self.response)
 
 
 def _reload_module(monkeypatch, *, enabled: bool):
     """Reload src.query_rewrite so QUERY_REWRITE_ENABLED env flips take effect."""
     monkeypatch.setenv("QUERY_REWRITE_ENABLED", "true" if enabled else "false")
-    monkeypatch.setenv("QUERY_REWRITE_MODEL", "minimax-m3:cloud")
 
     import src.config as cfg_mod
     importlib.reload(cfg_mod)
@@ -129,3 +126,25 @@ def test_rewrite_returns_original_on_whitespace_response(monkeypatch):
 
     out = rw.rewrite("how do pods work?")
     assert out == "how do pods work?"
+
+
+@pytest.mark.parametrize("response, status", [
+    ("PRIVATE_REWRITTEN_QUERY", "ok"),
+    ("", "empty-response"),
+    (RuntimeError("PRIVATE_QUERY PRIVATE_CHUNK PRIVATE_CREDENTIAL PRIVATE_BODY"), "llm-error"),
+])
+def test_rewrite_logs_status_timing_and_original_exception(monkeypatch, caplog, response, status):
+    qr = _reload_module(monkeypatch, enabled=True)
+    caplog.set_level(logging.DEBUG, logger=qr.__name__)
+
+    out = qr.QueryRewriter(llm=_FakeLLM(response)).rewrite("PRIVATE_QUERY")
+
+    assert out == (response if isinstance(response, str) and response else "PRIVATE_QUERY")
+    assert caplog.records
+    if isinstance(response, Exception):
+        assert str(response) in caplog.text
+        assert any(record.exc_info for record in caplog.records)
+    else:
+        assert "PRIVATE_" not in caplog.text
+    assert f"status={status}" in caplog.text
+    assert "ms" in caplog.text
