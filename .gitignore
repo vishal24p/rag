@@ -21,3 +21,7 @@ run_streamlit_ui_command.txt
 *PYTHONPATH
 docs/*
 .superpowers/
+# Version history documentation
+!docs/history/
+docs/history/*
+!docs/history/*.md

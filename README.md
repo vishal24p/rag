@@ -2,6 +2,8 @@
 
 Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or Get Jev AI. React chat calls a thin FastAPI adapter; the configured OpenAI-compatible chat model generates grounded RAG answers and DIRECT answers. The gateway requires the selected provider API key.
 
+![RAG chat demo](assets/current-demo.gif)
+
 ## Stack
 
 | Layer | Tool |
@@ -19,80 +21,22 @@ Hybrid (BM25 + pgvector) RAG with a Jev request gateway through OpenCode Zen or 
 
 ## Architecture
 
-### V1 â€” Hybrid retrieval
+### Current -- Jev gateway
 
-The baseline: dense (pgvector) + sparse (BM25) retrieval fused by RRF, reranked, then answered. No safety gate yet â€” every query reaches retrieval and the LLM.
-
-![V1 architecture](https://github.com/vishal24p/learning/raw/main/rag/assets/version1-arch.webp)
-
-### Current â€” Jev gateway
+![Current architecture: Jev routing and hybrid retrieval](assets/current-architecture.png)
 
 Jev evaluates the original query before downstream processing. A block stops the request; RAG retains the existing rewrite/retrieval/generation path; DIRECT uses the same cached generation client with its own prompt. QueryService compiles one stateless LangGraph per service: gateway selects blocked refusal, DIRECT generation, or RAG rewrite/retrieval/generation. Gateway failures terminate safely. Retrieve-only requests stop after RAG retrieval or immediately after a DIRECT decision. Each request streams fresh state into its existing QueryResult, preserving partial results, safe errors, request IDs and timings; there is no checkpointing or conversation memory.
 
 ```text
-React â†’ FastAPI â†’ QueryService â†’ Jev (request_block + retrieval_route)
-        â”œâ”€ blocked â†’ safe refusal
-        â”œâ”€ RAG â†’ rewrite â†’ Dense + BM25 â†’ RRF â†’ BGE rerank â†’ RAG generator
-        â””â”€ DIRECT â†’ same generation client + direct prompt
+React -> FastAPI -> QueryService -> Jev (request_block + retrieval_route)
+        |-- blocked -> safe refusal
+        |-- RAG -> rewrite -> Dense + BM25 -> RRF -> BGE rerank -> RAG generator
+        `-- DIRECT -> same generation client + direct prompt
 ```
 
 Timeouts, invalid responses and provider failures stop the request with a service error. The gateway sends Jev the original query and a short KB scope description. On the RAG route, the local BGE model scores the rewritten query against each retrieved chunk. The generator then receives the highest-scoring chunks.
 
-## Version log
-
-The V1 and V1.1 results below are historical experiments on Kubernetes documentation.
-
-### V1 -- Hybrid retrieval, oversized chunks
-
-<img src="https://github.com/vishal24p/learning/raw/main/rag/assets/version1.gif" alt="V1 demo" width="100%">
-
-> [version1.gif](https://github.com/vishal24p/learning/blob/main/rag/assets/version1.gif) for the animated loop.
-
-Chunker: SemanticSplitterNodeParser, buffer 2, breakpoint percentile 95. Tight window plus strict threshold meant splits almost never fired on docs where paragraphs only loosely related. Whole pages stayed glued. Average chunk size: **2,813 chars**.
-
-Original V1 retrieval: dense `DENSE_TOP_K` + sparse `SPARSE_TOP_K` â†’ RRF `RRF_TOP_N` â†’
-cross-encoder rerank â†’ `RERANK_TOP_N` to the LLM. The composite retriever
-returns both the RRF output and the final reranked context, so callers do not
-run hybrid retrieval twice.
-
-```
-Faithfulness      1.000
-Answer Relevancy  0.386
-Context Precision 0.333
-```
-
-Faithfulness at 1.0. Nothing fabricated; everything came from retrieved context. The 0.386 answer relevancy is the real failure. On "what is the use of Kubernetes?" retrieval pulled one Overview chunk covering orchestration, scaling, networking, deployments--all in one block. The model summarized it faithfully, but it never answered the question.
-
-The reranker scored that chunk **-0.44**. Negative. It knew the chunk was off. Still landed in the final 5 because nothing better existed upstream.
-
-**Diagnosis**: 2,813-character chunks bury the two sentences that actually answer the question inside twelve other topics. Dense retrieval can't isolate them. The reranker can't fix what the chunker broke.
-
-### V1.1 -- Re-chunk + positive filter
-
-<img src="https://github.com/vishal24p/learning/raw/main/rag/assets/version2.gif" alt="V2 demo" width="100%">
-
-> [version2.gif](https://github.com/vishal24p/learning/blob/main/rag/assets/version2.gif) for the animated loop. (On disk the V1.1 demo is named `version2.gif`; the V1 demo is `version1.gif`.)
-
-Chunker retuned to buffer 5, breakpoint percentile 80. Same corpus, same embed model, fresh database. 14,734 chunks. Average **1,045 chars**.
-
-`filter_positive_chunks()` added post-rerank: anything below reranker score zero drops out before the LLM sees it. If every candidate is negative, keep the single best so the model still has grounding.
-
-```
-V1                              V1.1
-Faithfulness      1.000        Faithfulness      0.889
-Answer Relevancy  0.386        Answer Relevancy  0.661
-Context Precision 0.333        Context Precision 1.000
-```
-
-Context precision 0.333 â†’ 1.000. Every chunk in the context window is now relevant. Answer relevancy nearly doubles. Faithfulness drops from 1.000 â†’ 0.889 because the model starts going beyond retrieved context when chunks are tight enough to answer from. Worth the trade-off; answers now answer the question.
-
-### V2 -- Historical safety gate
-
-A previous version used a local safe/unsafe classifier before retrieval. That implementation has been removed and replaced by the two-decision Jev gateway above.
-
-The current version uses a local BGE cross-encoder for reranking. Hybrid retrieval and RAG generation retain their existing interfaces. React uses the same request service as the CLI and benchmarks, through FastAPI. Streamlit has been retired.
-
-## Run it
+## Getting started
 
 ### Prerequisites
 
@@ -109,7 +53,7 @@ The current version uses a local BGE cross-encoder for reranking. Hybrid retriev
 - **`.env`**: copy `backend/.env.example` to `backend/.env` and set `DB_PASSWORD` and the selected Jev provider API key (and adjust
   `DB_*` / model names as needed). `.env` is gitignored.
 
-### Setup & launch
+### Install and start
 
 ```powershell
 # From the repository root. An existing virtualenv and populated database can be reused.
@@ -149,7 +93,9 @@ By default `.env.example` points at `DB_NAME=langchain_rag` and `CHUNKS_TABLE=ch
 CLI smoke tests (no UI) live under `scripts/`: `run_pipeline.py`,
 `run_pipeline_with_rerank.py`, `run_rag.py`. Evaluation: `run_ragas.py --corpus PATH` requires a Markdown corpus root containing `docs/`.
 
-## Jev settings
+## Configuration
+
+### Jev settings
 
 Set these in `backend/.env`. Existing environment variables take precedence.
 
@@ -169,7 +115,13 @@ Set `JEV_ROUTING_ENABLED=false` to skip Jev block and route decisions and send e
 
 Configure retrieval depth with `DENSE_TOP_K`, `SPARSE_TOP_K`, and `RRF_TOP_N`. The local cross-encoder loads on the first request with candidates, scores them using `RERANKER_MODEL`, and returns up to `RERANK_TOP_N` chunks. Application prompts live in [backend/prompts/prompts.yaml](backend/prompts/prompts.yaml).
 
-## Latency benchmark
+### Gateway provider selection and backend logs
+
+Set `JEV_PROVIDER=1` for OpenCode (default), using `JEV_API_KEY`, `JEV_API_URL` and `JEV_MODEL`. Set `JEV_PROVIDER=2` for Get Jev AI, using `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` (default `https://api.getjevai.com/v1/decisions`). Routing uses that selection without automatic fallback or retry. Get Jev AI uses its own model and receives no model selector. `JEV_TIMEOUT_SECONDS` controls the gateway timeout. Restart the backend after changes.
+
+Backend diagnostics appear in the Uvicorn terminal and append to the gitignored `backend/backend.log` by default. Set `LOG_TO_FILE=false` for terminal-only logging. Environment values ending in `_API_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are masked.
+
+## Testing and benchmarks
 
 From `backend/`:
 
@@ -188,9 +140,8 @@ Each request logs its ID, block score/decision, route, failures, `jev_decision_m
 
 Compare equivalent RAG queries against a saved existing-pipeline baseline; report DIRECT separately because it intentionally skips retrieval. A live baseline could not be captured during implementation: local Ollama and ParadeDB were unavailable. No live performance improvement is claimed. Run benchmarks with the Zen key and backend services configured.
 
+## Previous versions
 
-### Gateway provider selection and backend logs
-
-Set `JEV_PROVIDER=1` for OpenCode (default), using `JEV_API_KEY`, `JEV_API_URL` and `JEV_MODEL`. Set `JEV_PROVIDER=2` for Get Jev AI, using `GETJEVAI_API_KEY` and `GETJEVAI_API_URL` (default `https://api.getjevai.com/v1/decisions`). Routing uses that selection without automatic fallback or retry. Get Jev AI uses its own model and receives no model selector. `JEV_TIMEOUT_SECONDS` controls the gateway timeout. Restart the backend after changes.
-
-Backend diagnostics appear in the Uvicorn terminal and append to the gitignored `backend/backend.log` by default. Set `LOG_TO_FILE=false` for terminal-only logging. Environment values ending in `_API_KEY`, `_TOKEN`, `_SECRET` or `_PASSWORD` are masked.
+- [V1: Hybrid retrieval](docs/history/v1.md)
+- [V1.1: Re-chunking and positive filter](docs/history/v1-1.md)
+- [V2: Historical safety gate](docs/history/v2.md)

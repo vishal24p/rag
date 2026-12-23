@@ -41,9 +41,11 @@ def _chat_client(prefix: str, provider: str, base_url: str, api_key: str, model:
 
 @lru_cache(maxsize=1)
 def build_llm() -> ChatOpenAI:
+    options = {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}} if settings.gen_disable_thinking else {}
     return _chat_client(
         "GEN", settings.gen_provider, settings.gen_base_url, settings.gen_api_key,
         settings.gen_model, temperature=settings.gen_temperature, max_tokens=settings.gen_max_tokens,
+        **options,
     )
 
 
@@ -56,9 +58,11 @@ def build_rewrite_llm() -> ChatOpenAI:
 
 
 def build_judge_chat() -> ChatOpenAI:
+    options = {"extra_body": {"chat_template_kwargs": {"enable_thinking": False}}} if settings.judge_disable_thinking else {}
     return _chat_client(
         "JUDGE", settings.judge_provider, settings.judge_base_url, settings.judge_api_key,
         settings.judge_model, temperature=settings.judge_temperature,
+        **options,
     )
 
 
