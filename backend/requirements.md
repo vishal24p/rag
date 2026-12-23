@@ -11,7 +11,8 @@ These are **not** Python packages and **not** installed by `requirements.txt`:
 - **Ollama** serving the configured embedding model at `EMBED_BASE_URL`.
 - **OpenAI-compatible chat endpoints** configured separately for generation, rewriting and judging in `backend/.env`.
 - **ParadeDB** (a Postgres container) reachable on `localhost:56432` with
-  the `rag` (and optionally `rag_v2`) database. The portable setup is to run
+  the `rag` (and optionally `rag_v2`) database. Use `langchain_rag` for
+  [prepared LangChain ingestion](src/ingestion_v2/README.md). The portable setup is to run
   the `paradedb/paradedb` Docker image yourself and set the matching `DB_*`
   values in `.env`.
 

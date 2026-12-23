@@ -107,8 +107,8 @@ class QueryResponse(BaseModel):
 
 
 class EvaluationRequest(QueryRequest):
-    answer: StrictStr = Field(min_length=1)
-    contexts: list[Annotated[StrictStr, Field(min_length=1)]]
+    answer: StrictStr = Field(min_length=1, max_length=10_000)
+    contexts: list[Annotated[StrictStr, Field(min_length=1, max_length=10_000)]] = Field(max_length=20)
 
     @field_validator("answer")
     @classmethod
@@ -119,7 +119,9 @@ class EvaluationRequest(QueryRequest):
 
     @field_validator("contexts")
     @classmethod
-    def nonblank_contexts(cls, value: list[str]) -> list[str]:
+    def validate_contexts(cls, value: list[str]) -> list[str]:
+        if sum(map(len, value)) > 60_000:
+            raise ValueError("contexts must total at most 60,000 characters")
         if any(not context.strip() for context in value):
             raise ValueError("contexts must not be blank")
         return value

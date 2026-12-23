@@ -131,9 +131,13 @@ The install command uses `uv`, which works with a virtualenv that has no `pip` m
 
 Open http://127.0.0.1:5173. Node 22.18+ is required for frontend tests. Vite proxies `/api` to port 8000; the browser never receives the Zen key. API liveness is at http://127.0.0.1:8000/api/health and interactive API docs are at http://127.0.0.1:8000/docs. This setup serves the UI locally; production hosting is outside this version.
 
+The [frontend guide](frontend/README.md) covers the chat controls and frontend checks.
+
 Chat sends the current query only. Displayed conversations reset on refresh; they do not supply model memory. Chat streams pipeline progress, elapsed times, and answer text through `POST /api/query/stream`. Stop cancels waiting in the browser; inference already running on the backend may continue. Sources show actual retrieved chunks for successful RAG answers. DIRECT answers and refused/failed requests have no sources. Document uploads are not included.
 
 `POST /api/query` accepts `{"query":"According to the Kubernetes docs, how do rolling updates work?"}`. It returns the answer, route, request ID, block decision, ordered contexts and both latency metrics. Successful answers use HTTP 200, refusals 403, gateway failures 503, downstream failures 500 and invalid inputs 422. Queries must be nonblank strings of at most 10,000 characters.
+
+The **Evaluate Answer** action calls `POST /api/evaluate` with the question, answer, and retrieved passages. The question, answer, and each passage are capped at 10,000 characters. Evaluation accepts up to 20 passages totaling at most 60,000 characters. Requests that exceed the limits receive HTTP 422 before scoring.
 
 By default `.env.example` points at `DB_NAME=rag` and `CHUNKS_TABLE=chunks`. To use the prepared LangChain Core corpus, follow the [ingestion v2 guide](backend/src/ingestion_v2/README.md). Use `EMBED_MODEL=bge-m3` for indexing and retrieval. If Jev routing is enabled for that index, describe the LangChain Core documentation in `JEV_KB_DESCRIPTION`.
 

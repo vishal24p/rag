@@ -90,10 +90,21 @@ def test_evaluation_endpoint_returns_only_three_metrics(evaluation_client):
     assert calls == [("q", ["source"], "answer", "judge", "embeddings")]
 
 
+def test_evaluation_accepts_large_valid_input(evaluation_client):
+    client, calls = evaluation_client
+    answer = "a" * 10_000
+    contexts = ["c" * 10_000] * 5 + ["c" * 9_986] + ["c"] * 14
+    response = client.post("/api/evaluate", json={"query": "q", "answer": answer, "contexts": contexts})
+    assert response.status_code == 200
+    assert calls == [("q", contexts, answer, "judge", "embeddings")]
+
+
 @pytest.mark.parametrize("change", [
     {"query": ""}, {"query": " "}, {"query": "x" * 10001}, {"query": 123},
     {"answer": ""}, {"answer": " "}, {"answer": 1}, {"contexts": "source"},
     {"contexts": [1]}, {"contexts": [""]}, {"contexts": [" "]}, {"extra": True},
+    {"answer": "a" * 10_001}, {"contexts": ["c"] * 21},
+    {"contexts": ["c" * 10_001]}, {"contexts": ["c" * 10_000] * 6 + ["c"]},
 ])
 def test_evaluation_request_rejects_invalid_input(evaluation_client, change):
     client, calls = evaluation_client
